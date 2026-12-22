@@ -96,6 +96,24 @@ it), optionally with a category. Activity tags those entries, and each card show
 how much went unlogged over the last 90 days — a measure of how far the app
 drifts. In **Update all balances**, a card left blank keeps its current reading.
 
+## Pending charges, and balances to check
+
+**Bills** and **Cards** show your pending charges and what you owe with them
+included. A charge is pending when you logged it, or the bank shows it as pending,
+but the bank's last balance doesn't include it yet. The lines add up: bank balances
++ pending charges − payments on the way + estimated interest = total owed.
+
+**Balances to check** lists anything that needs a look: a card that owes money
+while this month's bill is marked *nothing owed*, a card that owes money with no
+bill to remind you, and any card, loan or account balance over 14 days old.
+
+## Closed cards
+
+Tick **This card is closed** on a card. It keeps its balance, interest and place in
+the payoff order, but its limit no longer counts toward available credit, and
+neither its limit nor its balance counts toward utilisation. It also leaves the
+**+** list and the shortcut's card list.
+
 ## Reminders
 
 The data panel can add every bill to your calendar as a repeating event with an
@@ -133,7 +151,9 @@ change things before syncing, the copies are **merged record by record**, not
 replaced. Each device keeps a private fingerprint of every record as of its last
 sync, so it can tell something you added from something the other device
 deleted, and an edit on one side from an edit on both; only a record edited on
-both sides falls back to the newer copy. A save that finds GitHub changed
+both sides falls back to the newer copy. A balance is merged on its own, by when it
+was read: the newest reading wins, so an automatic update and an edit to the same
+card never undo each other. A save that finds GitHub changed
 underneath it merges and retries instead of overwriting.
 
 That token cannot read your other repos or act on your account, and you can revoke it

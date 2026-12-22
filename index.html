@@ -377,17 +377,6 @@ button{background:none; border:0; cursor:pointer; -webkit-tap-highlight-color:tr
 .stat.skipped{color:var(--muted); font-weight:500}
 
 /* ── cards ──────────────────────────────────────────────────────── */
-.nag{
-  display:flex; align-items:center; gap:12px; margin:12px 16px 0; padding:12px 13px;
-  border-radius:11px; background:var(--warn-soft); border:1px solid var(--warn);
-  color:var(--warn);
-}
-.nag b{display:block; font-size:13px; font-weight:650}
-.nag span{display:block; font-size:11.5px; opacity:.85; margin-top:2px}
-.nag button{
-  flex:none; margin-left:auto; padding:9px 14px; border-radius:8px; min-height:40px;
-  background:var(--warn); color:var(--surface); font-size:13px; font-weight:650;
-}
 .cardlist{display:flex; flex-direction:column; gap:8px; padding:12px 16px 4px}
 .cardrow{
   display:block; width:100%; text-align:left; padding:13px 14px 11px;
@@ -861,7 +850,6 @@ body{font-size:15px; letter-spacing:-.003em}
 .owedcell{background:var(--surface); border-radius:var(--r-lg); padding:12px 14px}
 .owedcell span{text-transform:none; letter-spacing:.01em; font-size:12px; font-weight:600}
 .owedcell b{font-size:22px; font-weight:700}
-.nag{border:0; border-radius:var(--r-md)}
 .planblock{border-radius:var(--r-md); background:var(--surface-2); box-shadow:none}
 .planbody .planblock{background:var(--surface-2)}
 .datebox,.paystate,.rowtoggle,.utilshift{background:var(--surface-2); box-shadow:none}
@@ -977,6 +965,22 @@ body{font-size:15px; letter-spacing:-.003em}
 
 /* planned payments waiting for a yes */
 .pendcard{margin:4px 16px 10px; padding:14px 14px 12px; border-radius:var(--r-lg); background:var(--warn-soft)}
+.warnbox{margin-top:12px}
+.warnrow{width:100%; text-align:left}
+.warnbox .pendinfo span{white-space:normal}
+.warnbox .morefold summary{color:var(--warn)}
+.pendbox{margin:12px 16px 0; padding:14px 16px; border-radius:var(--r-lg); background:var(--surface); box-shadow:var(--card-sh)}
+.pendbox .hint{margin-top:8px}
+.chrow{width:100%; text-align:left}
+.chrow i{font-style:normal; color:var(--ok)}
+.chsum{margin-top:8px}
+.homelines{margin:4px 16px 10px; display:flex; flex-direction:column; gap:8px}
+.homeline{display:flex; flex-direction:column; gap:2px; width:100%; text-align:left; padding:12px 14px;
+  border-radius:var(--r-lg); background:var(--surface); box-shadow:var(--card-sh)}
+.homeline b{font-size:15px; font-weight:650}
+.homeline span{font-size:12.5px; color:var(--ink-2)}
+.homeline.warn{background:var(--warn-soft)}
+.homeline.warn b{color:var(--warn)}
 .pendhead b{display:block; font-size:15px; color:var(--warn)}
 .pendhead span{display:block; font-size:12px; color:var(--ink-2); margin:2px 0 6px}
 .pendrow{display:flex; align-items:center; gap:10px; padding:9px 0; border-top:1px solid color-mix(in srgb, var(--warn) 22%, transparent)}
@@ -1385,6 +1389,8 @@ const settleMoves = pred => S.spends.forEach(x => { if(pred(x)) x.settled = true
 /** Stamp a confirmation so later movements can be ordered against it. */
 function markConfirmed(holder, balance){
   holder.balance = balance;
+  delete holder.pending;            // what the bank had pending belongs to the old reading
+  delete holder.confirmedFrom;      // typed by hand unless the caller says otherwise
   holder.confirmedAt = todayISO;
   holder.confirmedTs = Date.now();
 }
@@ -1397,7 +1403,12 @@ function accrued(card, days){
   return (card.balance || 0) * (card.apr / 100 / 365) * days;
 }
 
-/** Everything the UI needs about one card, derived not stored. */
+/** A balance older than this is called out everywhere, by one rule. */
+const STALE_DAYS = 14;
+/** Everything the UI needs about one card, derived not stored.
+ *  `pending` is what the bank had pending when the balance was read: positive
+ *  for charges on their way in, negative for a payment on its way out.
+ *  A closed card still owes what it owes but its limit is no longer yours. */
 function cardState(c){
   const t = new Date(); t.setHours(0,0,0,0);
   const conf = c.confirmedAt ? new Date(c.confirmedAt + "T00:00:00") : null;
@@ -1416,15 +1427,16 @@ function cardState(c){
                  .reduce((n,p) => n + (p.amount || 0), 0);
 
   const interest = accrued(c, age || 0);
-  const estimate = Math.max(0, (c.balance || 0) + interest + spent + charged - repaid);
-  const limit    = c.limit || 0;
+  const pending  = c.pending || 0;
+  const estimate = Math.max(0, (c.balance || 0) + pending + interest + spent + charged - repaid);
+  const limit    = c.closed ? 0 : c.limit || 0;
   const avail    = limit ? limit - estimate : null;
   const util     = limit ? estimate / limit : null;
 
   // How much the figure can be trusted is a question of how old it is.
   // statementDay is only a hint about *when* refreshing pays off most: the
   // day after a statement cuts, the card app shows a freshly settled figure.
-  const fresh = age == null ? "never" : age <= 3 ? "fresh" : age <= 7 ? "aging" : "stale";
+  const fresh = age == null ? "never" : age <= 3 ? "fresh" : age <= STALE_DAYS ? "aging" : "stale";
   let justCut = false;
   if(c.statementDay && age != null){
     const cut = new Date(t.getFullYear(), t.getMonth(),
@@ -1434,18 +1446,21 @@ function cardState(c){
       justCut = sinceCut <= 3 && (conf == null || conf < cut);   // cut, not yet re-read
     }
   }
-  const unknown = !c.confirmedAt || !limit;
-  const needsUpdate = unknown || fresh === "stale" || justCut;
+  const unknown = !c.confirmedAt || (!limit && !c.closed);
+  const needsUpdate = unknown || (fresh === "stale" && estimate >= 1) || justCut;
   const level = util == null ? "none"
               : util >= 1    ? "maxed"
               : util >= 0.8  ? "tight"
               : util >= 0.3  ? "watch" : "safe";
   return {
-    limit, estimate, avail, util, level, age, interest, spent, repaid, charged,
+    limit, estimate, avail, util, level, age, interest, spent, repaid, charged, pending,
+    // not in the bank's balance yet, whoever noticed them first
+    pendIn:  Math.max(0, pending) + spent + charged,
+    pendOut: Math.max(0, -pending) + repaid,
     confirmed: c.balance || 0, fresh, justCut, needsUpdate, unknown,
     // stop presenting a figure as solid once it has drifted out of date
     shaky: unknown || fresh === "stale" || fresh === "never",
-    moved: spent > 0 || repaid > 0 || charged > 0 || interest >= 1
+    moved: spent > 0 || repaid > 0 || charged > 0 || interest >= 1 || Math.abs(pending) >= 0.005
   };
 }
 /** Give a card its place in the monthly list, creating the bill if needed. */
@@ -1552,6 +1567,10 @@ const sInt  = (v, lo, hi, d) => Math.min(hi, Math.max(lo, Math.round(sNum(v, d))
 const sId   = v => String(v == null ? "" : v).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
 const sHex  = v => /^#[0-9a-fA-F]{6}$/.test(String(v)) ? String(v) : "#5C6670";
 const sDate = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? String(v) : todayISO;
+// optional fields are only present when they mean something, so a record that
+// never used them keeps the same fingerprint it had before they existed
+const sPend = v => { const n = Math.round(sNum(v, 0) * 100) / 100; return n ? {pending:n} : {}; };
+const sFrom = v => v === "simplefin" ? {confirmedFrom:"simplefin"} : {};
 const sPeriod = v => /^\d{4}-\d{2}$/.test(String(v)) ? String(v)
                    : periodKey(new Date().getFullYear(), new Date().getMonth());
 
@@ -1615,7 +1634,8 @@ function sanitize(d){
     balance:  Math.max(0, sNum(c.balance, 0)),
     confirmedAt:   c.confirmedAt ? sDate(c.confirmedAt) : "",
     confirmedTs:   sNum(c.confirmedTs, 0) || 0,
-    confirmedFrom: c.confirmedFrom === "statement" ? "statement" : "manual",
+    confirmedFrom: c.confirmedFrom === "statement" || c.confirmedFrom === "simplefin" ? c.confirmedFrom : "manual",
+    ...sPend(c.pending), ...(c.closed ? {closed:true} : {}),
     minPayment: Math.max(0, sNum(c.minPayment, 0)),
     dueDate:  c.dueDate ? sDate(c.dueDate) : "",
     archived: !!c.archived
@@ -1635,7 +1655,7 @@ function sanitize(d){
                 date:sDate(x.date), loggedAt:sStr(x.loggedAt, 40),
                 amount:Math.max(0, sNum(x.amount, 0)), note:sStr(x.note, 120),
                 cat:sStr(x.cat, 24), settled:!!x.settled, gap:!!x.gap,
-                src:x.src === "applepay" || x.src === "shortcut" ? x.src : ""}));
+                src:["applepay", "shortcut", "simplefin"].includes(x.src) ? x.src : ""}));
 
   const statements = (Array.isArray(d.statements) ? d.statements : []).slice(0, 5000)
     .filter(x => x && cardIds.has(sId(x.cardId)))
@@ -1659,7 +1679,7 @@ function sanitize(d){
     apr:Math.min(100, Math.max(0, sNum(l.apr, 0))),
     minPayment:Math.max(0, sNum(l.minPayment, 0)),
     confirmedAt:l.confirmedAt ? sDate(l.confirmedAt) : "",
-    confirmedTs:sNum(l.confirmedTs, 0) || 0,
+    confirmedTs:sNum(l.confirmedTs, 0) || 0, ...sFrom(l.confirmedFrom),
     billId: billIdSet.has(sId(l.billId)) ? sId(l.billId) : "",
     archived: !!l.archived
   }).filter(l => l && l.id);
@@ -1669,7 +1689,7 @@ function sanitize(d){
     type:sStr(a.type, 24), currency:a.currency === "INR" ? "INR" : "USD",
     balance:sNum(a.balance, 0),
     confirmedAt:a.confirmedAt ? sDate(a.confirmedAt) : "",
-    confirmedTs:sNum(a.confirmedTs, 0) || 0
+    confirmedTs:sNum(a.confirmedTs, 0) || 0, ...sPend(a.pending), ...sFrom(a.confirmedFrom)
   }).filter(a => a && a.id);
 
   const cardAlias = {};
@@ -1866,7 +1886,7 @@ function ledgerHTML(){
       '</div></div>';
   }
   const list = billsFor(UI.y, UI.m);
-  let out = pendingHTML() + summaryHTML(list) + filtersHTML();
+  let out = pendingHTML() + homeNudgeHTML() + summaryHTML(list) + filtersHTML();
   if(!list.length){
     return out + '<div class="empty"><b>Nothing due</b>No bills fall in ' +
       MONTHS[UI.m] + ' ' + UI.y + ' with these filters.</div>' + ADD_BILL_BTN;
@@ -2212,11 +2232,108 @@ const LEVEL_LABEL = {safe:"Plenty left", watch:"Getting used", tight:"Nearly ful
 
 /** What is actually missing, said precisely. */
 function cardGap(c, s){
-  if(!s.limit && !c.confirmedAt) return "Needs a limit and a balance";
-  if(!s.limit)      return "Needs a credit limit";
+  if(!s.limit && !c.closed && !c.confirmedAt) return "Needs a limit and a balance";
+  if(!s.limit && !c.closed) return "Needs a credit limit";
   if(!c.confirmedAt) return "Needs a balance";
   return null;
 }
+/* ── things to check ────────────────────────────────────────────────
+   One list, one row per card, loan or account, however many reasons it
+   has. Judged on the real current month, whatever month is on screen.  */
+function balanceWarnings(){
+  const t = new Date(), y = t.getFullYear(), m = t.getMonth(), out = [];
+  const old = (age, amt) => Math.abs(amt) < 1 ? null
+    : age == null ? "balance never read"
+    : age > STALE_DAYS ? "balance is " + age + " days old" : null;
+  for(const c of activeCards()){
+    const s = cardState(c), why = [];
+    const gap = cardGap(c, s);
+    if(gap) why.push(gap.charAt(0).toLowerCase() + gap.slice(1));
+    let rank = gap ? 2 : 3;
+    if(s.estimate >= 1){
+      const bill = cardBill(c);
+      if(bill && isDue(bill, y, m) && progressOf(bill, periodKey(y, m)).skipped){
+        why.push(MONTHS[m] + " is marked “nothing owed”"); rank = 0;
+      }else if(!bill && !S.bills.some(b => !b.archived && b.payCardId === c.id)){
+        why.push("no bill reminds you to pay it"); rank = 1;
+      }
+    }
+    const o = c.confirmedAt ? old(s.age, s.estimate) : null;
+    if(o) why.push(o);
+    if(why.length) out.push({kind:"card", id:c.id, name:displayName(c), amt:s.estimate, cur:c.currency, owes:true, why, rank, age:s.age || 0});
+  }
+  for(const l of activeLoans()){
+    const s = loanState(l), o = old(s.age, s.estimate);
+    if(o) out.push({kind:"loan", id:l.id, name:l.name, amt:s.estimate, cur:l.currency, owes:true, why:[o], rank:3, age:s.age || 0});
+  }
+  for(const a of S.accounts){
+    const s = accountState(a), o = old(s.age, Math.max(Math.abs(s.estimate), Math.abs(s.confirmed)));
+    if(o) out.push({kind:"acct", id:a.id, name:acctLabel(a), amt:s.estimate, cur:a.currency, owes:false, why:[o], rank:3, age:s.age || 0});
+  }
+  return out.sort((a,b) => a.rank - b.rank || b.age - a.age);
+}
+const WARN_SHOWN = 3;
+function warningsHTML(){
+  const list = balanceWarnings();
+  if(!list.length) return "";
+  const attr = {card:"data-card", loan:"data-editloan", acct:"data-editacct"};
+  const row = w => '<button class="pendrow warnrow" ' + attr[w.kind] + '="' + esc(w.id) + '">' +
+    '<span class="pendinfo"><b>' + esc(w.name) + '</b><span>' + esc(w.why.join(" · ")) + '</span></span>' +
+    '<span class="num pendamt">' + money(w.amt, w.cur) + '</span></button>';
+  const rest = list.slice(WARN_SHOWN);
+  return '<div class="pendcard warnbox"><div class="pendhead"><b>' + list.length + ' balance' + (list.length === 1 ? '' : 's') +
+      ' to check</b><span>Tap one to fix it. Until then its figures are estimates.</span></div>' +
+    list.slice(0, WARN_SHOWN).map(row).join("") +
+    (rest.length ? '<details class="morefold"><summary>Show ' + rest.length + ' more<span class="chev" aria-hidden="true"></span></summary>' +
+      rest.map(row).join("") + '</details>' : '') + '</div>';
+}
+
+/* ── pending charges ────────────────────────────────────────────────
+   What the bank's own balance leaves out: charges it still shows as
+   pending, and everything you logged since it was last read. The lines
+   always add up to the total under them.                              */
+function chargeTotals(cur){
+  const g = {posted:0, inn:0, out:0, interest:0, total:0, rows:[]};
+  for(const c of activeCards()){
+    if(c.currency !== cur) continue;
+    const s = cardState(c);
+    g.posted += s.confirmed; g.inn += s.pendIn; g.out += s.pendOut; g.interest += s.interest; g.total += s.estimate;
+    if(s.pendIn >= 0.005 || s.pendOut >= 0.005) g.rows.push({c, s});
+  }
+  g.rows.sort((a,b) => b.s.pendIn - a.s.pendIn || b.s.pendOut - a.s.pendOut);
+  g.over = g.total - (g.posted + g.inn - g.out + g.interest);   // a card paid past zero counts as zero
+  return g;
+}
+const chargeCurs = () => ["USD","INR"].filter(cur => chargeTotals(cur).rows.length);
+function chargesHTML(){
+  return chargeCurs().map(cur => {
+    const g = chargeTotals(cur);
+    const line = (label, n, sign) => '<div class="mini-row"><span class="d" style="width:auto">' + label + '</span>' +
+      '<span class="a num" style="font-weight:500;color:var(--ink-2)">' + sign + money(Math.abs(n), cur) + '</span></div>';
+    return '<div class="pendbox"><div class="planhead"><span>Pending charges</span><b class="num">' + money(g.inn, cur) + '</b></div>' +
+      '<div class="mini">' + g.rows.map(({c,s}) =>
+        '<button class="mini-row chrow" data-card="' + esc(c.id) + '"><span>' + esc(displayName(c)) + '</span>' +
+          '<span class="a num">' + (s.pendIn >= 0.005 ? '+' + money(s.pendIn, cur) : '') +
+            (s.pendOut >= 0.005 ? ' <i>−' + money(s.pendOut, cur) + ' paid</i>' : '') + '</span></button>').join("") + '</div>' +
+      '<div class="mini chsum">' + line("Bank balances", g.posted, "") + line("Pending charges", g.inn, "+") +
+        (g.out >= 0.005 ? line("Payments on the way", g.out, "−") : "") +
+        (g.interest >= 0.005 ? line("Estimated interest", g.interest, "+") : "") +
+        (g.over >= 0.005 ? line("Paid past zero", g.over, "+") : "") +
+        '<div class="mini-row"><span><b>Total owed on cards</b></span><span class="a num"><b>' + money(g.total, cur) + '</b></span></div></div>' +
+      '<div class="hint">Charges you logged, or your bank shows as pending, that its last balance does not include yet.</div></div>';
+  }).join("");
+}
+/** The same two facts in one line each at the top of Bills. */
+function homeNudgeHTML(){
+  const row = (warn, a, b) => '<button class="homeline' + (warn ? ' warn' : '') + '" data-act="tocards"><b>' + a + '</b><span>' + b + '</span></button>';
+  let out = chargeCurs().map(cur => { const g = chargeTotals(cur);
+    return g.inn >= 0.005 ? row(false, money(g.inn, cur) + ' pending charges', money(g.total, cur) + ' owed on cards in total') : ""; }).join("");
+  const w = balanceWarnings();
+  if(w.length) out += row(true, w.length + ' balance' + (w.length === 1 ? '' : 's') + ' to check',
+    esc(w[0].name) + ': ' + esc(w[0].why[0]));
+  return out ? '<div class="homelines">' + out + '</div>' : "";
+}
+
 function cardsHTML(){
   const cards = activeCards();
   if(!cards.length){
@@ -2225,7 +2342,6 @@ function cardsHTML(){
       '<div class="welcome"><button class="primary" data-act="addcard">Add your first card</button></div></div>';
   }
   const states = cards.map(c => [c, cardState(c)]);
-  const need = states.filter(([c,s]) => s.needsUpdate || cardGap(c,s)).length;
 
   // headline: total room across cards we can actually vouch for, per currency
   const byCur = {};
@@ -2258,12 +2374,7 @@ function cardsHTML(){
         (g.shaky ? ' &middot; ' + g.shaky + ' figure' + (g.shaky===1?'':'s') + ' not current' : '') +
       '</div></div>').join("") + '</div>';
 
-  if(need){
-    out += '<div class="nag"><div><b>' + need + ' card' + (need===1?'':'s') +
-      ' need' + (need===1?'s':'') + ' a current balance</b>' +
-      '<span>Until then the figures below are estimates, not something to swipe on.</span></div>' +
-      '<button data-act="fixstale">Fix</button></div>';
-  }
+  out += warningsHTML() + chargesHTML();
 
   const tiles = S.cardView !== "list";
   out += '<div class="controls" style="padding-left:16px">' +
@@ -2288,12 +2399,15 @@ function cardsHTML(){
       const s = cardState(c);
       const gap = cardGap(c, s);
       const over = s.avail != null && s.avail < 0;
-      const head = s.avail == null ? "—"
+      const closed = !!c.closed;
+      const head = closed ? money(s.estimate, cur)
+                 : s.avail == null ? "—"
                  : over ? "−" + money(Math.abs(s.avail), cur)
                  : money(s.avail, cur);
+      const under = closed ? 'owed &middot; closed' : over ? 'over the limit' : 'room to spend';
       let note;
       if(gap)              note = gap;
-      else if(s.justCut)   note = 'Statement just cut &middot; re-read it';
+      else if(s.justCut && !closed) note = 'Statement just cut &middot; re-read it';
       else if(s.fresh === 'stale') note = 'Stale &middot; ' + s.age + ' days old';
       else if(s.age === 0) note = 'Confirmed today';
       else if(s.age === 1) note = 'Confirmed yesterday';
@@ -2313,11 +2427,11 @@ function cardsHTML(){
           '"' + (s.shaky ? ' data-shaky="1"' : '') + (over ? ' data-over="1"' : '') + '>' +
         '<span class="cardname">' + esc(displayName(c)) + '</span>' +
         '<span class="cardavail num">' + head + '</span>' +
-        '<span class="roomlabel">' + (over ? 'over the limit' : 'room to spend') + '</span>' +
+        '<span class="roomlabel">' + under + '</span>' +
         '<span class="cardbar"><i style="width:' +
           (s.util == null ? 0 : Math.min(100, s.util * 100).toFixed(1)) + '%"></i></span>' +
         '<span class="cardrow-bot"><span class="chip-level">' +
-          (s.util == null ? '—' : Math.round(s.util * 100) + '%') + duetag + '</span></span>' +
+          (closed ? (c.apr ? c.apr + '% APR' : '') : s.util == null ? '—' : Math.round(s.util * 100) + '%') + duetag + '</span></span>' +
       '</button>';
       return '<button class="cardrow" data-card="' + esc(c.id) + '" data-level="' + s.level +
           '"' + (s.shaky ? ' data-shaky="1"' : '') + (over ? ' data-over="1"' : '') + '>' +
@@ -2327,11 +2441,11 @@ function cardsHTML(){
             (over ? '<em>over limit</em>' : s.shaky && s.avail != null ? '<em>approx</em>' : '') +
           '</span>' +
         '</span>' +
-        '<span class="roomlabel">' + (over ? 'over the limit' : 'room to spend') + '</span>' +
+        '<span class="roomlabel">' + under + '</span>' +
         '<span class="cardbar"><i style="width:' +
           (s.util == null ? 0 : Math.min(100, s.util * 100).toFixed(1)) + '%"></i></span>' +
         '<span class="cardrow-bot">' +
-          '<span class="chip-level">' + (s.util == null ? LEVEL_LABEL.none
+          '<span class="chip-level">' + (closed ? (c.apr ? c.apr + '% APR' : 'No APR set') : s.util == null ? LEVEL_LABEL.none
               : Math.round(s.util * 100) + '% used') + duetag + '</span>' +
           '<span class="cardnote">' + note + '</span>' +
         '</span></button>';
@@ -2393,7 +2507,7 @@ function planHTML(){
           '<span class="a num">' + money(accountState(a).estimate, cur) + '</span>' +
           '<button class="paydel" data-editacct="' + esc(a.id) + '" aria-label="Edit ' + esc(a.name) + '">' +
           '<svg viewBox="0 0 24 24"><path d="M4 20h16M13.5 5.5l3 3L8 17H5v-3z"/></svg></button></div>').join("") +
-        '</div>' + (age != null && age > 7
+        '</div>' + (age != null && age > STALE_DAYS
           ? '<div class="hint" style="color:var(--warn);margin-top:7px">Cash figures are ' + age + ' days old.</div>' : '')
       : '<div class="hint">Add the accounts you would actually pay from, so the split below is real.</div>';
     out += '<button class="ghost" data-act="addacct" style="margin-top:9px">Add an account</button></div>';
@@ -2420,7 +2534,7 @@ function planHTML(){
         ? '<div class="mini">' + plan.steps.map(st =>
             '<div class="mini-row"><span>' + esc(st.name) + '</span>' +
             '<span class="d" style="width:auto;margin-left:8px">' +
-              (st.from == null ? 'loan' : st.from + '% → ' + st.to + '%') + '</span>' +
+              (st.from == null ? (st.kind === "closed" ? 'closed card' : 'loan') : st.from + '% → ' + st.to + '%') + '</span>' +
             '<span class="a num">' + money(st.amount, cur) + '</span></div>').join("") + '</div>'
         : '<div class="hint">Nothing to pay down — or no cash recorded yet.</div>';
       if(plan.saved > 1)
@@ -2753,7 +2867,7 @@ async function syncPull(){
    its last successful sync (the "base"); against it a three-way merge can
    tell an addition from a deletion, and an edit on one side from an edit
    on both. Only a record edited on both sides falls back to the newer
-   copy. The base never leaves this device.                             */
+   copy, except its balance reading, where the newest reading wins. The base never leaves this device.                             */
 const COLLS = ["sources","bills","payments","cards","spends","statements","loans","accounts"];
 const BASE_KEY = "billLedger.syncBase";
 function recHash(r){
@@ -2767,9 +2881,69 @@ function snapshotOf(d){
   for(const k of COLLS){ out[k] = {}; for(const r of d[k] || []) out[k][r.id] = recHash(r); }
   return out;
 }
+/* A balance reading is one fact with its own clock, separate from the rest of
+ * the record: the nightly bank update may read a card's balance while you
+ * change its APR here. So the reading is left out of the fingerprint that
+ * decides who edited a record, and merged on its own — the newest one wins.
+ * `settled` is likewise bookkeeping, not an edit: it must never bring back a
+ * spend you deleted.                                                       */
+const READING = ["balance", "confirmedAt", "confirmedTs", "confirmedFrom", "pending"];
+const READ_COLLS = {cards:"cardId", accounts:"accountId", loans:""};
+function editHash(k, r){
+  const x = Object.assign({}, r);
+  if(k in READ_COLLS) for(const f of READING) delete x[f];
+  if(k === "spends") delete x.settled;
+  return recHash(x);
+}
+const readingTs = r => !r ? 0 : r.confirmedTs ||
+  (r.confirmedAt ? Date.parse(r.confirmedAt + "T00:00:00") || 0 : 0);
+function withReading(rec, from){
+  const x = Object.assign({}, rec);
+  for(const f of READING){ if(from[f] === undefined) delete x[f]; else x[f] = from[f]; }
+  return x;
+}
+function baseOf(d){
+  const out = {v:2};
+  for(const k of COLLS){ out[k] = {}; for(const r of d[k] || []) out[k][r.id] = editHash(k, r); }
+  return out;
+}
+/** Two copies read the same balance without knowing about each other. Keep
+ *  one account of what was missed, and don't count a spend twice that one
+ *  side logged while the other side's reading already included it. */
+function reconcileReadings(out, L, R, b){
+  const known = id => !!(b && b.spends && b.spends[id] !== undefined);
+  const idsL = new Set((L.spends || []).map(x => x.id)), idsR = new Set((R.spends || []).map(x => x.id));
+  const drop = new Set();
+  for(const [k, ref] of Object.entries(READ_COLLS)){
+    if(!ref) continue;                                   // loans have no spends
+    for(const h of out[k] || []){
+      const l = (L[k] || []).find(x => x.id === h.id), r = (R[k] || []).find(x => x.id === h.id);
+      const tl = readingTs(l), tr = readingTs(r);
+      if(!l || !r || tl === tr) continue;
+      const winIds = tl > tr ? idsL : idsR, loseIds = tl > tr ? idsR : idsL, ts = Math.max(tl, tr);
+      const mine = out.spends.filter(x => x[ref] === h.id && !known(x.id));
+      const newGaps  = mine.filter(x => x.gap && winIds.has(x.id) && !loseIds.has(x.id));
+      const lostGaps = mine.filter(x => x.gap && loseIds.has(x.id) && !winIds.has(x.id));
+      if(newGaps.length) lostGaps.forEach(x => drop.add(x.id));
+      for(const s of mine){
+        if(s.gap || s.settled || !loseIds.has(s.id) || winIds.has(s.id)) continue;
+        if(!(Date.parse(s.loggedAt) <= ts)) continue;
+        s.settled = true;                                // the winning reading already has it
+        let rest = s.amount || 0;
+        for(const g of newGaps){
+          if(rest <= 0 || (g.dir === "in") !== (s.dir === "in")) continue;
+          const cut = Math.min(rest, g.amount);
+          g.amount = Math.round((g.amount - cut) * 100) / 100; rest -= cut;
+          if(g.amount < GAP_MIN) drop.add(g.id);
+        }
+      }
+    }
+  }
+  if(drop.size) out.spends = out.spends.filter(x => !drop.has(x.id));
+}
 const sameSnapshot = (a, b) => JSON.stringify(snapshotOf(a)) === JSON.stringify(snapshotOf(b));
 function loadBase(){ try{ return JSON.parse(localStorage.getItem(BASE_KEY) || "null"); }catch(e){ return null; } }
-function saveBase(d){ try{ localStorage.setItem(BASE_KEY, JSON.stringify(snapshotOf(d))); }catch(e){} }
+function saveBase(d){ try{ localStorage.setItem(BASE_KEY, JSON.stringify(baseOf(d))); }catch(e){} }
 /** This device's ledger in the same sanitised shape the remote arrives in. */
 const localCanon = () => sanitize(JSON.parse(payload()));
 
@@ -2778,6 +2952,8 @@ function mergeLedgers(L, R, base){
   const N = localNewer ? L : R, O = localNewer ? R : L;
   const out = Object.assign({}, N);
   let conflicts = 0;
+  // a base saved by an earlier version fingerprinted whole records
+  const print = base && base.v === 2 ? editHash : (k, x) => recHash(x);
   for(const k of COLLS){
     const lm = new Map((L[k] || []).map(r => [r.id, r]));
     const rm = new Map((R[k] || []).map(r => [r.id, r]));
@@ -2789,20 +2965,27 @@ function mergeLedgers(L, R, base){
     for(const id of ids){
       const l = lm.get(id), r = rm.get(id), bh = b ? b[id] : undefined;
       if(l && r){
-        const hl = recHash(l), hr = recHash(r);
-        if(hl === hr || hr === bh) res.push(l);        // same, or only this side changed it
-        else if(hl === bh) res.push(r);                // only the other side changed it
-        else { res.push(localNewer ? l : r); conflicts++; }
+        const hl = print(k, l), hr = print(k, r);
+        let x;
+        if(hl === hr) x = localNewer ? l : r;          // same
+        else if(hr === bh) x = l;                      // only this side changed it
+        else if(hl === bh) x = r;                      // only the other side changed it
+        else { x = localNewer ? l : r; conflicts++; }
+        if(k in READ_COLLS && readingTs(l) !== readingTs(r))
+          x = withReading(x, readingTs(l) > readingTs(r) ? l : r);
+        if(k === "spends") x = Object.assign({}, x, {settled: !!(l.settled || r.settled)});
+        res.push(x);
       }else{
         const only = l || r;
         // it was there at the last sync and one side has since deleted it;
         // the deletion stands unless the surviving copy was edited after
-        if(bh !== undefined && recHash(only) === bh) continue;
-        res.push(only);
+        if(bh !== undefined && print(k, only) === bh) continue;
+        res.push(k === "spends" ? Object.assign({}, only) : only);
       }
     }
     out[k] = res;
   }
+  reconcileReadings(out, L, R, base);
   out.cardAlias = Object.assign({}, O.cardAlias || {}, N.cardAlias || {});
   out.updatedAt = Math.max(L.updatedAt || 0, R.updatedAt || 0);
   return {data:out, conflicts};
@@ -3261,7 +3444,7 @@ function loanState(l){
     : 0;
   const interest = (l.apr && age) ? (l.balance || 0) * (l.apr / 100 / 365) * age : 0;
   const estimate = Math.max(0, (l.balance || 0) + interest - repaid);
-  const fresh = age == null ? "never" : age <= 31 ? "fresh" : age <= 62 ? "aging" : "stale";
+  const fresh = age == null ? "never" : age <= STALE_DAYS ? "fresh" : "stale";
   return {
     estimate, interest, repaid, age, fresh,
     confirmed: l.balance || 0,
@@ -3290,13 +3473,26 @@ const acctOf = id => S.accounts.find(a => a.id === id);
 const sinceLink = (p, since) => !since || (p.date || "") >= since;
 function srcCard(sourceId){
   const x = S.sources.find(s => s.id === sourceId);
+  if(x && !x.cardId) return cardNamedLike(x);
   const c = x && x.cardId ? cardOf(x.cardId) : null;
   return c && !c.archived ? c : null;
+}
+/** An unlinked source with exactly the name of one card, and of no account, is
+ *  that card: a "DCU" balance transfer lands on the DCU card. Accounts are
+ *  tried first, so "Chase" stays the Chase account. */
+function cardNamedLike(x){
+  const want = normName(x.name);
+  if(!want || x.accountId) return null;
+  const inAcct = a => normName(a.bank) === want || normName(a.name) === want || normName(a.bank + " " + a.name).includes(want);
+  if(S.accounts.some(inAcct)) return null;
+  const hits = activeCards().filter(c => normName(c.name) === want);
+  return hits.length === 1 ? hits[0] : null;
 }
 /** A paid payment whose money goes onto card c (charged or transferred). */
 function chargesCard(p, c){
   const x = S.sources.find(s => s.id === p.sourceId);
-  return !!(x && x.cardId === c.id && sinceLink(p, x.linkedAt) && p.billId !== c.billId);
+  const on = x && srcCard(x.id);
+  return !!(on && on.id === c.id && sinceLink(p, x.cardId ? x.linkedAt : "") && p.billId !== c.billId);
 }
 /** A paid payment that pays card c down through some other bill. */
 function paysCardOff(p, c){
@@ -3342,12 +3538,13 @@ function accountState(a){
                 .reduce((n,p) => n + (p.amount || 0), 0)
     : 0;
 
-  const estimate = (a.balance || 0) - out + inn - paidOut;
+  const pending  = a.pending || 0;          // positive: money about to leave
+  const estimate = (a.balance || 0) - pending - out + inn - paidOut;
   return {
-    confirmed:a.balance || 0, estimate, out, inn, paidOut, age,
+    confirmed:a.balance || 0, estimate, out, inn, paidOut, age, pending,
     linkedSources: srcIds.length,
-    moved: out > 0 || inn > 0 || paidOut > 0,
-    shaky: !a.confirmedAt || (age != null && age > 7)
+    moved: out > 0 || inn > 0 || paidOut > 0 || Math.abs(pending) >= 0.005,
+    shaky: !a.confirmedAt || (age != null && age > STALE_DAYS)
   };
 }
 /** What is actually spendable now, after everything recorded since the read. */
@@ -3372,7 +3569,7 @@ const UTIL_GOOD = 0.30, UTIL_TIGHT = 0.80;
 function coachPlan(cur, budget, mode){
   mode = mode || S.payMode || "score";
   const rows = activeCards()
-    .filter(c => c.currency === cur && c.limit > 0)
+    .filter(c => c.currency === cur && c.limit > 0 && !c.closed)
     .map(c => { const s = cardState(c); return {c, bal:s.estimate, limit:s.limit, util:s.util, apr:c.apr || 0}; });
   if(!rows.length) return null;
 
@@ -3407,10 +3604,12 @@ function coachPlan(cur, budget, mode){
   }
   // 4. remainder goes where the debt costs most to carry — loans included,
   //    since a personal loan is often dearer than any of the cards
-  const loanRows = activeLoans().filter(l => l.currency === cur)
-    .map(l => { const s = loanState(l);
-      return {c:{id:l.id, name:l.name}, kind:"loan", bal:s.estimate, limit:0, apr:l.apr || 0}; })
-    .filter(r => r.bal > 0);
+  const loanRows = [
+    ...activeLoans().filter(l => l.currency === cur)
+      .map(l => ({c:{id:l.id, name:l.name}, kind:"loan", bal:loanState(l).estimate, limit:0, apr:l.apr || 0})),
+    ...activeCards().filter(c => c.currency === cur && c.closed)
+      .map(c => ({c, kind:"closed", bal:cardState(c).estimate, limit:0, apr:c.apr || 0}))
+  ].filter(r => r.bal > 0);
   if(cash > 0.5)
     [...rows, ...loanRows].filter(r => r.bal > 0)
       .sort((a,b) => b.apr - a.apr)
@@ -3475,14 +3674,15 @@ function aiSnapshot(){
     const rows = list.map(c => [c, cardState(c)]);
     L.push("## Credit cards (" + (cur === "INR" ? "INR" : "USD") + ")");
     L.push("");
-    L.push("| Card | Limit | Confirmed bal | Est. today | Available | Used | APR | Min pay | Stmt day | Confirmed | Paid by bill |");
-    L.push("|---|---|---|---|---|---|---|---|---|---|---|");
+    L.push("| Card | Limit | Confirmed bal | Pending | Est. today | Available | Used | APR | Min pay | Stmt day | Confirmed | Paid by bill |");
+    L.push("|---|---|---|---|---|---|---|---|---|---|---|---|");
     for(const [c,s] of rows){
       const bill = c.billId ? (S.bills.find(b => b.id === c.billId) || {}).name : null;
       L.push("| " + [
-        c.name,
-        s.limit ? plain(s.limit, cur) : "—",
+        c.name + (c.closed ? " (closed)" : ""),
+        c.closed ? "closed" : s.limit ? plain(s.limit, cur) : "—",
         plain(s.confirmed, cur),
+        [s.pendIn >= 0.5 ? "+" + plain(s.pendIn, cur) : "", s.pendOut >= 0.5 ? "−" + plain(s.pendOut, cur) : ""].filter(Boolean).join(" ") || "—",
         plain(s.estimate, cur),
         s.avail == null ? "—" : (s.avail < 0 ? "OVER by " + plain(-s.avail, cur) : plain(s.avail, cur)),
         s.util == null ? "—" : Math.round(s.util * 100) + "%",
@@ -3495,21 +3695,30 @@ function aiSnapshot(){
     }
     const lim = rows.reduce((n,[,s]) => n + s.limit, 0);
     const bal = rows.reduce((n,[,s]) => n + s.estimate, 0);
+    // available credit and utilisation only mean something where there is a limit
+    const used = rows.reduce((n,[,s]) => n + (s.limit ? s.estimate : 0), 0);
     L.push("");
     L.push("Totals: limit " + plain(lim, cur) + " · owed " + plain(bal, cur) +
-           " · available " + plain(Math.max(0, lim - bal), cur) +
-           (lim ? " · overall utilisation " + Math.round((bal / lim) * 100) + "%" : ""));
+           " · available " + plain(Math.max(0, lim - used), cur) +
+           (lim ? " · overall utilisation " + Math.round((used / lim) * 100) + "%" : "") +
+           (bal - used >= 0.5 ? " (limit, available and utilisation leave out " + plain(bal - used, cur) + " on closed or no-limit cards)" : ""));
     L.push("");
 
     const cash = cashFor(cur);
     if(S.accounts.some(a => a.currency === cur)){
       L.push("### Cash available (" + cur + ")");
       L.push("");
-      for(const a of S.accounts.filter(x => x.currency === cur))
-        L.push("- " + (a.bank ? a.bank + " " : "") + a.name + ": " + plain(a.balance || 0, cur) +
-               (a.confirmedAt ? " (checked " + a.confirmedAt + ")" : ""));
+      // each line is today's estimate, the same basis as the total, so they add up;
+      // listing the last bank reading here is what made the two disagree
+      let sum = 0;
+      for(const a of S.accounts.filter(x => x.currency === cur)){
+        const s = accountState(a);
+        sum += Math.round(s.estimate);
+        L.push("- " + acctLabel(a) + ": " + plain(s.estimate, cur) + " estimated today (bank showed " +
+               plain(s.confirmed, cur) + (a.confirmedAt ? " on " + a.confirmedAt : ", never checked") + ")");
+      }
       L.push("");
-      L.push("Total cash: " + plain(cash, cur));
+      L.push("Total cash, estimated today: " + plain(sum, cur));
       L.push("");
     }
 
@@ -3519,7 +3728,8 @@ function aiSnapshot(){
              " (utilisation " + Math.round(plan.startUtil*100) + "% → " + Math.round(plan.endUtil*100) + "%)");
       L.push("");
       for(const st of plan.steps)
-        L.push("- " + st.name + ": " + plain(st.amount, cur) + "  (" + st.from + "% → " + st.to + "%)");
+        L.push("- " + st.name + ": " + plain(st.amount, cur) + "  (" + (st.from == null
+          ? (st.kind === "closed" ? "closed card" : "loan") : st.from + "% → " + st.to + "%") + ")");
       L.push("");
     }
     const po = payoffOrder(cur);
@@ -3577,9 +3787,21 @@ function aiSnapshot(){
     L.push("");
   }
 
+  const warn = balanceWarnings();
+  if(warn.length){
+    L.push("## Check these first");
+    L.push("");
+    for(const w of warn)
+      L.push("- " + w.name + " (" + (w.owes ? "owes " : "holds ") + plain(w.amt, w.cur) + "): " + w.why.join("; "));
+    L.push("");
+  }
+
   L.push("## How to read this");
   L.push("- **Confirmed bal** is what the card app last showed, on the date given.");
-  L.push("- **Est. today** adds estimated interest since then plus anything logged. It is an estimate, not a statement figure.");
+  L.push("- **Pending** is charges (+) and payments (−) the bank's balance did not include yet.");
+  L.push("- **Est. today** is the confirmed balance plus pending and estimated interest since then. It is an estimate, not a statement figure.");
+  L.push("- Cash lines start from the last bank reading, less bills and spends logged since, plus money in.");
+  L.push("- A closed card still charges interest, but its limit counts toward nothing.");
   L.push("- Utilisation above 30% is generally treated as weighing on credit scoring; above 80% is close to declining.");
   L.push("");
   L.push("## Questions worth asking");
@@ -3656,12 +3878,13 @@ function renderCardSheet(){
     '<div class="sec"><span class="eyebrow">Right now</span>' +
       '<div class="paystate ' + (s.level === "maxed" ? "part" : s.level === "safe" ? "done" : "") + '">' +
         '<div class="paystate-top"><span>' +
-          (s.avail == null ? "Set a limit to see this" : "Room to spend") + '</span>' +
-          '<b class="num">' + (s.avail == null ? "—" : money(Math.max(0, s.avail), c.currency)) + '</b></div>' +
+          (c.closed ? "Closed · still owed" : s.avail == null ? "Set a limit to see this" : "Room to spend") + '</span>' +
+          '<b class="num">' + (c.closed ? money(s.estimate, c.currency) : s.avail == null ? "—" : money(Math.max(0, s.avail), c.currency)) + '</b></div>' +
         (s.limit ? '<span class="pbar big"><i style="width:' +
           Math.min(100, (s.util || 0) * 100).toFixed(1) + '%"></i></span>' : '') +
         '<div class="paystate-sub">' +
           (s.limit ? Math.round((s.util || 0) * 100) + '% of ' + money(s.limit, c.currency) + ' used'
+                   : c.closed ? 'Its limit is left out of your available credit and utilisation'
                    : 'No credit limit recorded') + '</div></div>' +
       '<div class="acts">' +
         '<button class="act main" id="cardSpend">' + ACT_I.spend + 'Log a spend</button>' +
@@ -3671,9 +3894,10 @@ function renderCardSheet(){
       '</div>' +
 
       '<div class="mini" style="margin-top:11px">' +
-        '<div class="mini-row"><span><b>Balance now</b></span>' +
+        '<div class="mini-row"><span><b>Balance now' + (s.pendIn >= 0.005 ? ', with pending' : '') + '</b></span>' +
           '<span class="a num" style="color:var(--ink)">' + money(s.estimate, c.currency) + '</span></div>' +
-        '<div class="mini-row"><span class="d" style="width:auto">last read from card app</span>' +
+        '<div class="mini-row"><span class="d" style="width:auto">' +
+          (c.confirmedFrom === "simplefin" ? 'bank balance, read automatically' : 'last read from card app') + '</span>' +
           '<span class="a" style="font-weight:500;color:var(--muted)">' +
           money(s.confirmed, c.currency) +
           (c.confirmedAt ? ' · ' + shortDate(c.confirmedAt) : ' · never') + '</span></div>' +
@@ -3681,6 +3905,10 @@ function renderCardSheet(){
           ? '' +
             (s.interest >= 1 ? '<div class="mini-row"><span class="d" style="width:auto">est. interest</span>' +
               '<span class="a" style="font-weight:500;color:var(--muted)">+' + money(s.interest, c.currency) + '</span></div>' : '') +
+            (s.pending > 0 ? '<div class="mini-row"><span class="d" style="width:auto">pending at the bank</span>' +
+              '<span class="a" style="font-weight:500;color:var(--muted)">+' + money(s.pending, c.currency) + '</span></div>' : '') +
+            (s.pending < 0 ? '<div class="mini-row"><span class="d" style="width:auto">payment on its way</span>' +
+              '<span class="a" style="font-weight:500;color:var(--ok)">−' + money(-s.pending, c.currency) + '</span></div>' : '') +
             (s.spent ? '<div class="mini-row"><span class="d" style="width:auto">logged spend</span>' +
               '<span class="a" style="font-weight:500;color:var(--muted)">+' + money(s.spent, c.currency) + '</span></div>' : '') +
             (s.charged ? '<div class="mini-row"><span class="d" style="width:auto">bills paid with it / transfers in</span>' +
@@ -3756,6 +3984,9 @@ function renderCardSheet(){
     '</div></details>' +
 
     '<div class="sec">' +
+      '<label class="rowtoggle" style="margin-top:0"><span>This card is closed</span>' +
+        '<input type="checkbox" id="cClosed"' + (c.closed ? ' checked' : '') + '></label>' +
+      '<div class="hint" style="margin:7px 0 12px">Keeps its balance, interest and place in the payoff order. Its limit stops counting, and it leaves the + list.</div>' +
       '<button class="ghost" id="cardArch">' + (c.archived ? "Restore this card" : "Archive (hide it)") + '</button>' +
       '<button class="danger" id="cardDel">Delete this card</button>' +
     '</div>';
@@ -3843,6 +4074,11 @@ function wireCardSheet(c){
   q("#cMin").onchange   = e => { c.minPayment = Math.max(0, parseFloat(e.target.value) || 0); patch(); };
   q("#cBill").onchange  = e => { c.billId = e.target.value; reflow(); patch(); };
 
+  q("#cClosed").onchange = e => {
+    if(e.target.checked) c.closed = true; else delete c.closed;
+    save(); reflow();
+    toast(c.closed ? "Closed — its limit no longer counts" : "Open again");
+  };
   q("#cardArch").onclick = () => { c.archived = !c.archived; save(); closeSheet(); };
   q("#cardDel").onclick = () => {
     if(!confirm('Delete "' + (c.name || "this card") + '" and everything logged against it?')) return;
@@ -4086,6 +4322,8 @@ function openAccount(acctId){
           (st.moved
             ? money(st.confirmed, a.currency) + ' read' +
               (a.confirmedAt ? ' ' + shortDate(a.confirmedAt) : '') +
+              (st.pending > 0 ? ' · ' + money(st.pending, a.currency) + ' pending' : '') +
+              (st.pending < 0 ? ' · ' + money(-st.pending, a.currency) + ' on its way in' : '') +
               (st.paidOut ? ' · ' + money(st.paidOut, a.currency) + ' of bills paid' : '') +
               (st.out ? ' · ' + money(st.out, a.currency) + ' spent' : '') +
               (st.inn ? ' · ' + money(st.inn, a.currency) + ' in' : '')
@@ -4331,6 +4569,7 @@ function openData(){
     '<div class="sec"><span class="eyebrow">Payment sources</span>' +
       '<div class="hint" style="margin-bottom:6px">Say where each source’s money really comes from, so payments come off the right balance.</div>' +
       '<div class="mini">' + S.sources.map(s => {
+        const onCard = !s.cardId ? srcCard(s.id) : null;
         const guess = !s.accountId && !s.cardId ? accountForSource(s.id) : null;
         const val = s.cardId ? "c:" + s.cardId : s.accountId ? "a:" + s.accountId : "";
         return '<div class="srcblock"><div class="mini-row" style="border-top:0"><i class="dot" style="background:' + esc(s.color) + '"></i>' +
@@ -4340,7 +4579,8 @@ function openData(){
           '<button class="icon-btn" data-delsrc="' + esc(s.id) + '" aria-label="Remove ' + esc(s.name) + '" style="width:30px;height:30px">' +
             '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>' +
           '<select class="srclink" data-srclink="' + esc(s.id) + '" aria-label="Where ' + esc(s.name) + ' payments come from">' +
-            '<option value="">' + (guess ? 'Matched by name: ' + esc(acctLabel(guess)) : 'Not linked — deducts from nothing') + '</option>' +
+            '<option value="">' + (onCard ? 'Balance transfer: lands on your ' + esc(displayName(onCard)) + ' card'
+              : guess ? 'Matched by name: ' + esc(acctLabel(guess)) : 'Not linked — deducts from nothing') + '</option>' +
             (S.accounts.length ? '<optgroup label="Out of an account">' + S.accounts.map(a =>
               '<option value="a:' + esc(a.id) + '"' + (val === "a:" + a.id ? ' selected' : '') + '>' + esc(acctLabel(a)) + '</option>').join("") + '</optgroup>' : '') +
             (activeCards().length ? '<optgroup label="Onto a credit card (charged or balance transfer)">' + activeCards().map(c =>
@@ -4554,8 +4794,8 @@ const acctLabel = a => (((a.bank ? a.bank + " " : "") + (a.name || "")).trim() |
 function quickCards(){
   const ids = [];
   for(const x of byRecent(S.spends)) if(x.cardId && !ids.includes(x.cardId)) ids.push(x.cardId);
-  const used = ids.map(cardOf).filter(c => c && !c.archived);
-  return [...used, ...cardsByAvailable(activeCards().filter(c => !ids.includes(c.id)))];
+  const used = ids.map(cardOf).filter(c => c && !c.archived && !c.closed);
+  return [...used, ...cardsByAvailable(activeCards().filter(c => !c.closed && !ids.includes(c.id)))];
 }
 /** Notes used before, newest first, each with the category it last had. */
 function recentNotes(limit){
@@ -4590,7 +4830,7 @@ function openQuick(preset){
   const last = cardOf(S.lastCardId);
   UI.q = Object.assign({
     mode: cards.length ? "card" : "acct",
-    cardId: ((last && !last.archived) ? last : cards[0] || {}).id || "",
+    cardId: ((last && !last.archived && !last.closed) ? last : cards[0] || {}).id || "",
     acctId: (S.accounts.find(a => a.id === S.lastAcctId) || S.accounts[0] || {}).id || "",
     dir:"out", amount:"", cat:"", catAuto:false, note:"", date:todayISO
   }, preset || {});
@@ -5101,7 +5341,7 @@ $("#main").addEventListener("click", e => {
     if(a === "csv") doExportCSV();
     if(a === "addacct") openAccount(null);
     if(a === "addloan") openLoan(null);
-    if(a === "fixstale") openRefreshAll();
+    if(a === "tocards"){ UI.view = "cards"; render(); window.scrollTo(0, 0); }
     return;
   }
   const mode = e.target.closest("[data-mode]");
