@@ -140,8 +140,20 @@ app then splits your cards in two:
 
 Bills the job can recognise say *ticks itself*. **Banks updated** shows when it
 last ran and what it added; tap it to see each account. If an account was missed,
-the run failed, or nothing has run for 36 hours, the line turns orange and also
-appears on Bills. With no note, every card is by hand and nothing is split.
+the run failed, or nothing has run for 36 hours, the line changes colour. With no
+note, every card is by hand and nothing is split.
+
+A card, account or loan that didn't update is coloured and moves to the top of its
+list, with the reason under its name. Opening it says what to do.
+
+| Colour | Says | Meaning |
+|---|---|---|
+| Red | *Needs login* | The bank wants you to sign in again at SimpleFIN |
+| Red | *Didn't sync* | Nothing came back; it tries again the next night |
+| Amber | *Bank is running behind* | The bank's own balance is over 4 days old |
+| Amber | *Check balance* | The bank's number looked wrong, so yours was kept |
+
+The note's `login` list marks cards you keep by hand that are connected but signed out.
 
 ## Closed cards
 

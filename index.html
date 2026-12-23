@@ -145,6 +145,7 @@ details[open] > summary .chev{transform:rotate(-135deg); margin-top:4px}
 .ic{flex:none; width:38px; height:38px; border-radius:99px; display:grid; place-items:center; background:var(--surface-2); color:var(--ink-2)}
 .ic svg{width:20px; height:20px}
 .ic.warn{background:var(--warn-soft); color:var(--warn)}
+.ic.bad{background:var(--bad-soft); color:var(--bad)}
 .ic.ok{background:var(--ok-soft); color:var(--ok)}
 .ic.info{background:var(--accent-soft); color:var(--accent)}
 .li .wrap b,.li .wrap span{white-space:normal}
@@ -308,7 +309,18 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:0}
 .big-n.done{color:var(--ok)}
 .big-s{font-size:14px; color:var(--muted); margin-top:9px}
 .autonote{display:flex; align-items:flex-start; gap:10px; margin-top:16px; font-size:14px; color:var(--ink-2)}
-.autonote svg{width:20px; height:20px; color:var(--ok); stroke-width:2.4}
+.autonote svg{flex:none; width:20px; height:20px; color:var(--ok); stroke-width:2.4}
+.autonote.fault{padding:12px 14px; border-radius:var(--r-m); color:var(--ink)}
+.autonote.fault b{display:block}
+/* a card, account or loan the banks didn't update: red failed, amber needs a look */
+.fault.bad{background:var(--bad-soft)}
+.fault.warn{background:var(--warn-soft)}
+.fault.bad .flt,.autonote.fault.bad svg,.autonote.fault.bad b,.mini-row .a.flt-bad{color:var(--bad)}
+.fault.warn .flt,.autonote.fault.warn svg,.autonote.fault.warn b,.mini-row .a.flt-warn{color:var(--warn)}
+.li.fault .t .flt{display:flex; align-items:center; gap:5px; font-weight:600}
+.li.fault .flt svg{flex:none; width:15px; height:15px; stroke-width:2.4}
+.li.fault .t span:not(.flt):not(.old),.li.fault .r span{color:var(--ink-2)}
+.li.fault .ring svg{stroke:var(--surface)}
 
 .acts{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:16px}
 .acts.three{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -327,7 +339,7 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:0}
 .mini-row .a{margin-left:auto; font-weight:600; text-align:right}
 .mini-row .a.soft{font-weight:500; color:var(--ink-2)}
 .mini-row .a.sk{font-weight:500; color:var(--muted)}
-.mini-row .a.bad{font-weight:500; color:var(--warn); max-width:62%; font-size:14px}
+.mini-row .a[class*="flt-"]{font-weight:600; max-width:62%; font-size:14px}
 .mini-row .a.good,.chrow i{color:var(--ok); font-style:normal}
 .chsum{margin-top:12px; padding-top:4px; border-top:2px solid var(--line-soft)}
 .kindtag{font-style:normal; font-size:13px; color:var(--muted); margin-left:7px}
@@ -1574,13 +1586,13 @@ const byHand = () => activeCards().some(c => autoOn("card", c)) ? activeCards().
 const inUse = c => cardState(c).estimate >= 1 || !!cardGap(c, cardState(c));
 function byHandHTML(){
   const why = new Map(balanceWarnings().map(w => [w.id, w.why.filter(x => !/^balance (is|never)/.test(x))]));
-  const list = byHand().filter(inUse).sort((a,b) => (cardState(b).age ?? 1e9) - (cardState(a).age ?? 1e9));
+  const list = faultsFirst("card", byHand().filter(inUse).sort((a,b) => (cardState(b).age ?? 1e9) - (cardState(a).age ?? 1e9)));
   if(!list.length) return "";
   return '<section class="block"><div class="block-h"><h2>Update yourself</h2></div>' +
     '<p class="block-p">These can\u2019t sync. Payments to them still come off by themselves.</p><div class="panel">' +
-    list.map(c => { const s = cardState(c), old = s.age == null || s.age > STALE_DAYS, w = why.get(c.id) || [];
-      return '<div class="li">' + ringHTML(s) + '<button class="t" style="text-align:left" data-card="' + esc(c.id) + '"><b>' + esc(displayName(c)) + '</b>' +
-        '<span>' + money(s.estimate, c.currency) + ' owed</span>' +
+    list.map(c => { const s = cardState(c), old = s.age == null || s.age > STALE_DAYS, w = why.get(c.id) || [], f = syncFault("card", c);
+      return '<div class="li' + faultClass(f) + '">' + ringHTML(s) + '<button class="t" style="text-align:left" data-card="' + esc(c.id) + '"><b>' + esc(displayName(c)) + '</b>' +
+        faultLine(f) + '<span>' + money(s.estimate, c.currency) + ' owed</span>' +
         '<span class="' + (old ? 'old' : '') + '">' + (c.confirmedAt ? 'Updated ' + (s.age === 0 ? 'today' : s.age === 1 ? 'yesterday' : s.age + ' days ago') : 'Never updated') + '</span>' +
         (w.length ? '<span class="old">' + esc(w[0].charAt(0).toUpperCase() + w[0].slice(1)) + '</span>' : '') + '</button>' +
         '<button class="go-btn" data-balcard="' + esc(c.id) + '" aria-label="Update ' + esc(displayName(c)) + '">Update</button></div>'; }).join("") +
@@ -1642,7 +1654,9 @@ function readBankStatus(j){
   return {at:Number(j.at), err:txt(j.err, 200), added:n(j.added), ticked:n(j.ticked),
     bills:(Array.isArray(j.bills) ? j.bills : []).slice(0, 200).map(x => txt(x, 60)),
     items:(Array.isArray(j.items) ? j.items : []).slice(0, 60).filter(x => x && typeof x === "object").map(x =>
-      ({type:txt(x.type, 8), id:txt(x.id, 60), name:txt(x.name, 60), at:Number(x.at) || 0, why:txt(x.why, 200)}))};
+      ({type:txt(x.type, 8), id:txt(x.id, 60), name:txt(x.name, 60), at:Number(x.at) || 0, why:txt(x.why, 200)})),
+    login:(Array.isArray(j.login) ? j.login : []).slice(0, 20).filter(x => x && typeof x === "object").map(x =>
+      ({type:txt(x.type, 8), id:txt(x.id, 60), why:txt(x.why, 200)}))};
 }
 function bankStatus(){
   if(!syncReady()) return null;
@@ -1664,6 +1678,32 @@ function autoOn(type, h){
   const s = bankStatus();
   return s ? s.items.some(x => x.type === type && x.id === h.id) : h.confirmedFrom === "simplefin";
 }
+/** What went wrong with this card, account or loan at the last bank update, or
+ *  null. Red: nothing came through. Amber: it did, but it needs a look. */
+function syncFault(type, h){
+  const s = bankStatus(); if(!s) return null;
+  const mine = x => x.type === type && x.id === h.id && x.why;
+  const x = s.items.find(mine) || s.login.find(mine); if(!x) return null;
+  if(/auth|log ?in|attention|credential|password|expired/i.test(x.why))
+    return {level:"bad", label:"Needs login", fix:"Sign in to this bank again in SimpleFIN."};
+  if(/own balance is from/.test(x.why))
+    return {level:"warn", label:"Bank is running behind", fix:"The bank has sent nothing newer yet. It keeps trying every night."};
+  if(/a credit of|says \$0|different currency|two SimpleFIN|mapped twice/.test(x.why))
+    return {level:"warn", label:"Check balance", fix:x.why.charAt(0).toUpperCase() + x.why.slice(1) + "."};
+  return {level:"bad", label:"Didn\u2019t sync", fix:"It tries again tonight. If it stays red, sign in to this bank again in SimpleFIN."};
+}
+const faultClass = f => f ? ' fault ' + f.level : '';
+const faultLine = f => f ? '<span class="flt">' + I.alert + f.label + '</span>' : '';
+/** In a sheet: updates by itself, or what stopped it and what to do. */
+function autoNoteHTML(auto, f){
+  if(f) return '<div class="autonote fault ' + f.level + '">' + I.alert + '<span><b>' + f.label + '</b>' + esc(f.fix) +
+    (auto ? ' Until then you can enter it by hand below.' : ' Or update the balance yourself.') + '</span></div>';
+  return auto ? '<div class="autonote">' + I.check + '<span>Updates itself every night. Nothing to type.</span></div>' : '';
+}
+const faultsFirst = (type, list) => {
+  const rank = h => { const f = syncFault(type, h); return !f ? 2 : f.level === "bad" ? 0 : 1; };
+  return [...list].sort((a,b) => rank(a) - rank(b));
+};
 /** A bill the refresh ticks when it sees the money leave. */
 const autoBill = b => { const s = bankStatus(); return !!(s && s.bills.includes(b.id)); };
 function bankWhen(ts){
@@ -1676,31 +1716,31 @@ function bankSync(){
   const s = bankStatus(); if(!s) return null;
   const lists = {card:activeCards(), acct:S.accounts, loan:activeLoans()};
   const label = {card:displayName, acct:acctLabel, loan:l => l.name || "Loan"};
-  const items = s.items.map(x => { const h = (lists[x.type] || []).find(r => r.id === x.id);
-    return h ? {...x, name:label[x.type](h)} : null; }).filter(Boolean)
+  const items = [...s.items, ...s.login.map(x => ({...x, own:true}))].map(x => { const h = (lists[x.type] || []).find(r => r.id === x.id);
+    return h ? {...x, name:label[x.type](h), fault:syncFault(x.type, h)} : null; }).filter(Boolean)
     .sort((a,b) => (b.why ? 1 : 0) - (a.why ? 1 : 0));
-  const missed = items.filter(x => x.why), late = Date.now() - s.at > BANK_LATE;
+  const missed = items.filter(x => x.why && !x.own), late = Date.now() - s.at > BANK_LATE;
   const names = missed.slice(0, 2).map(x => x.name).join(", ") + (missed.length > 2 ? " and " + (missed.length - 2) + " more" : "");
-  return {items, bad:!!(late || s.err || missed.length),
+  return {items, bad:!!(late || s.err || missed.length), red:!!(late || s.err || missed.some(x => x.fault && x.fault.level === "bad")),
     title: late ? "Banks not updated since " + bankWhen(s.at) : (s.err ? "Bank update failed " : "Banks updated ") + bankWhen(s.at),
     sub: s.err || (missed.length ? "Not updated: " + names
        : late ? "The nightly update hasn\u2019t run, so balances may be out of date"
        : s.added || s.ticked
          ? [s.added ? s.added + " transaction" + (s.added === 1 ? "" : "s") + " added" : "",
             s.ticked ? s.ticked + " payment" + (s.ticked === 1 ? "" : "s") + " ticked" : ""].filter(Boolean).join(", ")
-         : items.length + " account" + (items.length === 1 ? "" : "s") + " up to date")};
+         : s.items.length + " account" + (s.items.length === 1 ? "" : "s") + " up to date")};
 }
 function bankSyncHTML(){
   const b = bankSync(); if(!b) return "";
-  return '<div class="block" style="padding-top:14px"><div class="panel"><button class="li" data-more="bank"><span class="ic ' + (b.bad ? 'warn' : 'ok') + '">' + (b.bad ? I.alert : I.check) + '</span>' +
+  return '<div class="block" style="padding-top:14px"><div class="panel"><button class="li" data-more="bank"><span class="ic ' + (b.red ? 'bad' : b.bad ? 'warn' : 'ok') + '">' + (b.bad ? I.alert : I.check) + '</span>' +
     '<span class="t wrap"><b>' + esc(b.title) + '</b><span>' + esc(b.sub) + '</span></span><i class="go" aria-hidden="true"></i></button></div></div>';
 }
 /** Each account the nightly refresh looks after, and when it was last read. */
 function bankSectionHTML(){
   const b = bankSync(); if(!b) return '<div class="sec hint">Nothing is being updated automatically yet.</div>';
   return '<div class="sec"><p class="hint" style="margin-bottom:8px">' + esc(b.title) + '. ' + esc(b.sub) + '.</p><div class="mini">' +
-    b.items.map(x => '<div class="mini-row"><span>' + esc(x.name) + '</span><span class="a ' + (x.why ? 'bad' : 'soft') + '">' +
-      esc(x.why || (x.at ? bankWhen(x.at) : "up to date")) + '</span></div>').join("") + '</div>' +
+    b.items.map(x => '<div class="mini-row"><span>' + esc(x.name) + '</span><span class="a ' + (x.fault ? 'flt-' + x.fault.level : 'soft') + '">' +
+      esc(x.fault ? x.fault.label : (x.at ? bankWhen(x.at) : "up to date")) + '</span></div>').join("") + '</div>' +
     '<p class="hint" style="margin-top:12px">Purchases, payments and money in on these add themselves once the bank posts them, usually a day or two later.</p></div>';
 }
 
@@ -1747,12 +1787,13 @@ function cardsHTML(){
       : cmm && cmm.state === "paid" ? "Paid this month" : cmm && cmm.state === "skipped" ? "Nothing owed this month"
       : dts.dueIn == null ? "No due day set" : "Due " + MON3[dts.due.getMonth()] + " " + dts.due.getDate();
     const soon = cmm && cmm.state === "pending" || (!(cmm && /paid|skipped|scheduled/.test(cmm.state)) && dts.dueIn != null && dts.dueIn <= 3);
-    return '<button class="li" data-card="' + esc(c.id) + '">' + ringHTML(s) +
-      '<span class="t"><b>' + esc(displayName(c)) + '</b><span class="' + (soon ? 'old' : '') + '">' + when + '</span></span>' +
+    const f = syncFault("card", c);
+    return '<button class="li' + faultClass(f) + '" data-card="' + esc(c.id) + '">' + ringHTML(s) +
+      '<span class="t"><b>' + esc(displayName(c)) + '</b>' + faultLine(f) + '<span class="' + (soon ? 'old' : '') + '">' + when + '</span></span>' +
       '<span class="r"><b>' + money(s.estimate, cur) + '</b><span' + (over ? ' style="color:var(--bad)"' : '') + '>' +
         (c.closed ? (c.apr ? c.apr + '% APR' : 'owed') : s.avail == null ? 'no limit set' : over ? money(-s.avail, cur) + ' over' : money(s.avail, cur) + ' free') + '</span></span></button>';
   };
-  const groups = cardGroups().map(([cur, list]) => [cur, list.filter(c => !own.includes(c))]).filter(([,list]) => list.length);
+  const groups = cardGroups().map(([cur, list]) => [cur, faultsFirst("card", list.filter(c => !own.includes(c)))]).filter(([,list]) => list.length);
   out += groups.map(([cur, list]) =>
     '<section class="block"><div class="block-h"><h2>' + (groups.length > 1 ? (cur === "INR" ? "India cards" : "US cards") : "Cards") + '</h2>' +
       (own.length ? '<span>Update by themselves</span>' : '') + '</div><div class="panel">' + list.map(row).join("") + '</div></section>').join("");
@@ -1769,14 +1810,14 @@ function cardsHTML(){
 
 /** Checking accounts and loans, one line each. */
 function moneyHTML(){
-  const line = (attr, id, icon, name, sub, amt, small) => '<button class="li" ' + attr + '="' + esc(id) + '"><span class="ic">' + icon + '</span><span class="t"><b>' + esc(name) + '</b>' +
-    (sub ? '<span>' + sub + '</span>' : '') + '</span><span class="r"><b>' + amt + '</b>' + (small ? '<span>' + small + '</span>' : '') + '</span></button>';
+  const line = (attr, id, icon, name, sub, amt, f) => '<button class="li' + faultClass(f) + '" ' + attr + '="' + esc(id) + '"><span class="ic' + (f ? ' ' + f.level : '') + '">' + icon + '</span><span class="t"><b>' + esc(name) + '</b>' + faultLine(f) +
+    (sub ? '<span>' + sub + '</span>' : '') + '</span><span class="r"><b>' + amt + '</b></span></button>';
   const aged = age => age == null || age > STALE_DAYS ? '<em class="old">' + (age == null ? 'Never read' : 'Read ' + age + ' days ago') + '</em>' : '';
   const block = (title, rows) => rows.length ? '<section class="block"><div class="block-h"><h2>' + title + '</h2></div><div class="panel">' + rows.join("") + '</div></section>' : '';
-  return block("Bank accounts", S.accounts.map(a => { const s = accountState(a);
-      return line("data-editacct", a.id, I.bank, acctLabel(a), s.moved ? money(s.estimate, a.currency) + ' after pending' + (aged(s.age) ? '. ' + aged(s.age) : '') : aged(s.age), money(s.confirmed, a.currency), ''); })) +
-    block("Loans", activeLoans().map(l => { const s = loanState(l);
-      return line("data-editloan", l.id, I.loan, l.name || "Loan", aged(s.age) || (l.apr ? l.apr + '% APR' : ''), money(s.estimate, l.currency), ''); }));
+  return block("Bank accounts", faultsFirst("acct", S.accounts).map(a => { const s = accountState(a);
+      return line("data-editacct", a.id, I.bank, acctLabel(a), s.moved ? money(s.estimate, a.currency) + ' after pending' + (aged(s.age) ? '. ' + aged(s.age) : '') : aged(s.age), money(s.confirmed, a.currency), syncFault("acct", a)); })) +
+    block("Loans", faultsFirst("loan", activeLoans()).map(l => { const s = loanState(l);
+      return line("data-editloan", l.id, I.loan, l.name || "Loan", aged(s.age) || (l.apr ? l.apr + '% APR' : ''), money(s.estimate, l.currency), syncFault("loan", l)); }));
 }
 
 /** The split your cash buys, and what each card costs to carry. */
@@ -3218,8 +3259,7 @@ function renderCardSheet(){
         : s.avail < 0 ? money(-s.avail, c.currency) + ' over the ' + money(s.limit, c.currency) + ' limit.'
         : money(s.avail, c.currency) + ' free of ' + money(s.limit, c.currency) + ', ' + Math.round((s.util || 0) * 100) + '% used.') +
         (c.confirmedAt ? ' ' + (c.confirmedFrom === "simplefin" ? 'Read from the bank ' : 'You read it ') + (s.age === 0 ? 'today' : shortDate(c.confirmedAt)) + '.' : ' Balance never read.') + '</p>' +
-      (auto ? '<div class="autonote">' + I.check + '<span>Updates itself every night. Nothing to type.</span></div>'
-            : '<div class="acts">' + acts + '</div>') +
+      autoNoteHTML(auto, syncFault("card", c)) + (auto ? '' : '<div class="acts">' + acts + '</div>') +
 
       (s.moved ? '<div class="mini" style="margin-top:16px"><div class="mini-row"><span>' + (c.confirmedFrom === "simplefin" ? 'Bank balance' : 'Balance you read') + '</span>' +
           '<span class="a num soft">' + money(s.confirmed, c.currency) + '</span></div>' : '') +
@@ -3272,7 +3312,7 @@ function renderCardSheet(){
         : '<div class="hint" style="margin-top:11px">Not in your monthly bills yet. Logging a payment adds it.</div>') +
     '</div>' +
 
-    (auto ? '<details class="sec setfold"><summary><span class="eyebrow">Enter something by hand</span>' +
+    (auto ? '<details class="sec setfold"' + (syncFault("card", c) ? ' open' : '') + '><summary><span class="eyebrow">Enter something by hand</span>' +
       '<span class="chev" aria-hidden="true"></span></summary><div class="acts" style="margin-top:0">' + acts + '</div></details>' : '') +
     '<details class="sec setfold"' + (S.cardSetOpen ? ' open' : '') + ' data-fold="cardset">' +
       '<summary><span class="eyebrow">Card settings</span>' +
@@ -3523,7 +3563,7 @@ function openLoan(loanId){
     '<div class="sec"><p class="big-l">You owe</p><p class="big-n">' + money(s.estimate, l.currency) + '</p>' +
       '<p class="big-s">' + (l.apr ? l.apr + '% APR, about ' + money(s.monthly, l.currency) + ' a month in interest.' : 'Add the APR to see what it costs.') +
         (l.confirmedAt ? ' ' + (l.confirmedFrom === "simplefin" ? 'Read from the bank ' : 'You read it ') + (s.age === 0 ? 'today' : shortDate(l.confirmedAt)) + '.' : '') + '</p>' +
-      (auto ? '<div class="autonote">' + I.check + '<span>Updates itself every night. Nothing to type.</span></div>' : '<div class="acts">' + acts + '</div>') +
+      autoNoteHTML(auto, syncFault("loan", l)) + (auto ? '' : '<div class="acts">' + acts + '</div>') +
       (s.moved
         ? '<div class="mini" style="margin-top:11px">' +
           '<div class="mini-row"><span>Confirmed balance</span><span class="a num">' +
@@ -3549,7 +3589,7 @@ function openLoan(loanId){
         : '<div class="hint" style="margin-top:9px">Link this loan to the bill that pays it, below, and payments can be logged and arranged from here.</div>') +
     '</div>' +
 
-    (auto ? '<details class="sec setfold"><summary><span class="eyebrow">Enter something by hand</span>' +
+    (auto ? '<details class="sec setfold"' + (syncFault("loan", l) ? ' open' : '') + '><summary><span class="eyebrow">Enter something by hand</span>' +
       '<span class="chev" aria-hidden="true"></span></summary><div class="acts" style="margin-top:0">' + acts + '</div></details>' : '') +
     '<details class="sec setfold"' + (UI.loanDraft ? ' open' : '') + '><summary><span class="eyebrow">Loan settings</span><span class="foldsum">name, APR, payment</span>' +
       '<span class="chev" aria-hidden="true"></span></summary><div class="fields">' +
@@ -3653,13 +3693,12 @@ function openAccount(acctId){
       (st.moved ? '<div class="mini" style="margin-top:12px">' + [["Pending at the bank", st.pending > 0 ? -st.pending : 0], ["On its way in", st.pending < 0 ? -st.pending : 0],
           ["Bills paid since", -(st.paidOut || 0)], ["Spent since", -(st.out || 0)], ["Money in since", st.inn || 0]].filter(x => Math.abs(x[1]) >= 0.005).map(x =>
           '<div class="mini-row"><span>' + x[0] + '</span><span class="a num ' + (x[1] > 0 ? 'good' : 'soft') + '">' + (x[1] > 0 ? '+' : '−') + money(Math.abs(x[1]), a.currency) + '</span></div>').join("") + '</div>' : '') +
-      (auto ? '<div class="autonote">' + I.check + '<span>Updates itself every night. Nothing to type.</span></div>'
-            : '<div class="acts">' + acts + '</div>') +
+      autoNoteHTML(auto, syncFault("acct", a)) + (auto ? '' : '<div class="acts">' + acts + '</div>') +
       (auto ? recentHTML(x => x.accountId === a.id, a.currency, p => (accountForSource(p.sourceId) || {}).id === a.id, "out") : movesHTML(acctMoves(a.id), a.currency, "Since the last balance update")) +
       driftHTML(x => x.accountId === a.id, a.currency) +
     '</div>' +
 
-    (auto ? '<details class="sec setfold"><summary><span class="eyebrow">Enter something by hand</span>' +
+    (auto ? '<details class="sec setfold"' + (syncFault("acct", a) ? ' open' : '') + '><summary><span class="eyebrow">Enter something by hand</span>' +
       '<span class="chev" aria-hidden="true"></span></summary><div class="acts" style="margin-top:0">' + acts + '</div></details>' : '') +
     '<details class="sec setfold"' + (auto ? '' : ' open') + '><summary><span class="eyebrow">Account settings</span><span class="foldsum">name, currency, link</span>' +
       '<span class="chev" aria-hidden="true"></span></summary><div class="fields">' +
