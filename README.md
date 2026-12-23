@@ -166,6 +166,17 @@ answer comes within 4 minutes, the bank page says so and you can try again.
 
 The note's `login` list marks cards you keep by hand that are connected but signed out.
 
+## Bills that go on a card
+
+Choose a card as a bill's source and its payments go on that card instead of leaving an
+account. The app then looks 45 days ahead: if the bill won't fit under the card's limit,
+counting interest, other bills on it and payments you have planned, it says how much to pay
+and by when, four days early so the payment has time to clear. Payments you haven't planned
+aren't counted.
+
+With automatic bank updates on, a bill can also hold its **name on the bank statement**. It
+ticks itself when the bank shows a payment to that name within a quarter of the usual amount.
+
 ## Closed cards
 
 Tick **Closed, or closing once paid off** on a card. While money is still owed it says

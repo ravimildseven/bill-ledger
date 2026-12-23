@@ -974,7 +974,8 @@ function sanitize(d){
     note:     sStr(b.note, 120),
     archived: !!b.archived,
     payCardId:   sId(b.payCardId),
-    payLinkedAt: b.payLinkedAt ? sDate(b.payLinkedAt) : ""
+    payLinkedAt: b.payLinkedAt ? sDate(b.payLinkedAt) : "",
+    ...(sStr(b.payee, 40).trim() ? {payee:sStr(b.payee, 40).trim()} : {})
   }).filter(b => b && b.id);
   const billIds = new Set(bills.map(b => b.id));
 
@@ -1269,7 +1270,7 @@ function todoHTML(){
   let out = pendingPayments().map(p => { const b = billOf(p.billId);
     return '<div class="li"><span class="ic warn">' + I.clock + '</span>' +
       '<button class="t wrap" style="text-align:left" data-open="' + esc(b.id) + '" data-period="' + esc(p.period) + '"><b>Did ' + esc(billDisplayName(b)) + ' go out?</b>' +
-        '<span>' + money(p.amount || 0, b.currency) + ' planned for ' + shortDate(p.date) + ' from ' + esc(srcOf(p.sourceId).name) + '</span></button>' +
+        '<span>' + money(p.amount || 0, b.currency) + ' planned for ' + shortDate(p.date) + ' ' + esc(viaWords(p.sourceId)) + '</span></button>' +
       '<button class="go-btn" data-confirmpay="' + esc(p.id) + '">Yes</button></div>'; }).join("");
   const stuck = (UI.inboxStuck || []).length;
   if(stuck) out += li("warn", I.tap, 'data-more="tap"', stuck + (stuck === 1 ? ' entry needs a card' : ' entries need a card'), "Say which card it was, once");
@@ -1279,6 +1280,7 @@ function todoHTML(){
       (old.length === 1 ? 'Update ' + esc(displayName(old[0])) : 'Update ' + old.length + ' card balances') + '</b><span>' +
       (old.length === 1 ? "Type the balance its app shows" : esc(old.map(displayName).join(", "))) + '</span></button>' +
     '<button class="go-btn" data-later="update" aria-label="Remind me about card balances next week">Later</button></div>';
+  out += openFits().map(fitRowHTML).join("");
   const rest = openWarnings();
   out += rest.slice(0, 2).map(warnRowHTML).join("");
   if(rest.length > 2) out += li("warn", I.alert, 'data-act="tocards"', 'Check ' + (rest.length - 2) + ' more', "See them under Accounts");
@@ -1297,7 +1299,7 @@ const tickHTML = (b, st) => '<button class="tick" data-tick="' + esc(b.id) + '" 
 
 function rowHTML(b, pk){
   const st = stateOf(b, UI.y, UI.m), g = progressOf(b, pk);
-  const from = ' from ' + esc(srcOf(b.sourceId).name);
+  const from = ' ' + esc(viaWords(b.sourceId));
   let amt = b.amount || 0, sub = dueWords(b), cls = st === "missed" ? "late" : st === "today" || st === "soon" ? "old" : "", side = "";
   if(st === "paid"){
     amt = g.paid;
@@ -1571,10 +1573,10 @@ function warnRowHTML(w){
 }
 const WARN_SHOWN = 3;
 function warningsHTML(){
-  const list = openWarnings(), row = warnRowHTML;
-  if(!list.length) return "";
+  const list = openWarnings(), row = warnRowHTML, fits = openFits();
+  if(!list.length && !fits.length) return "";
   const rest = list.slice(WARN_SHOWN);
-  return '<section class="block"><div class="block-h"><h2>To check</h2></div><div class="panel">' +
+  return '<section class="block"><div class="block-h"><h2>To check</h2></div><div class="panel">' + fits.map(fitRowHTML).join("") +
     list.slice(0, WARN_SHOWN).map(row).join("") +
     (rest.length ? '<details class="morefold once"><summary>Show ' + rest.length + ' more<span class="chev" aria-hidden="true"></span></summary><div>' +
       rest.map(row).join("") + '</div></details>' : '') + '</div></section>';
@@ -1820,7 +1822,7 @@ setInterval(() => {
   if(askHeld() !== UI.heldShown) openData();
 }, 10000);
 /** A bill the refresh ticks when it sees the money leave. */
-const autoBill = b => { const s = bankStatus(); return !!(s && s.bills.includes(b.id)); };
+const autoBill = b => { const s = bankStatus(); return !!(s && (b.payee || s.bills.includes(b.id))); };
 function bankWhen(ts){
   const d = new Date(ts), day = iso(d), y = new Date(); y.setDate(y.getDate() - 1);
   return (day === iso(new Date()) ? "today" : day === iso(y) ? "yesterday" : shortDate(day)) + ", " +
@@ -2048,7 +2050,7 @@ function moreHTML(){
 function render(){
   const live = isLiveMonth(), bills = UI.view === "ledger";
   $("#viewTitle").textContent = VIEW_TITLE[UI.view] ||
-    (UI.y === now.getFullYear() ? MONTHS[UI.m] : MON3[UI.m] + " " + UI.y);
+    (UI.y === now.getFullYear() ? MONTHS[UI.m] : MON3[UI.m] + " \u2019" + String(UI.y).slice(2));
   document.querySelectorAll(".dock-tab[data-view]").forEach(t => {
     if(t.dataset.view === UI.view) t.setAttribute("aria-current", "page");
     else t.removeAttribute("aria-current");
@@ -2689,11 +2691,7 @@ function renderSheet(){
 
   $("#sheetTitle").textContent = b.name || "New bill";
 
-  const srcOptions = S.sources.map(s =>
-    '<option value="' + esc(s.id) + '"' + (s.id === b.sourceId ? " selected" : "") + '>' +
-    esc(s.name) + '</option>').join("");
-  const srcOptionsBill = S.sources.map(s =>
-    '<option value="' + esc(s.id) + '"' + (s.id === b.sourceId ? " selected" : "") + '>' + esc(s.name) + '</option>').join("");
+  const viaCard = srcCard(b.sourceId), fit = viaCard && !gp.done && !gp.skipped ? cardFit(viaCard) : null;
   const freqOptions = Object.entries(FREQ).map(([k,v]) =>
     '<option value="' + k + '"' + (k === b.freq ? " selected" : "") + '>' + v.label + '</option>').join("");
   const dayOptions = Array.from({length:31}, (_,i) =>
@@ -2733,10 +2731,10 @@ function renderSheet(){
         ' for ' + MONTHS[pm-1] + (py === now.getFullYear() ? '' : ' ' + py) + '</p>' +
       '<p class="big-n' + (gp.done ? ' done' : '') + '">' + money(gp.skipped ? 0 : gp.done ? gp.paid : gp.scheduled > 0 ? gp.scheduled : gp.left, b.currency) + '</p>' +
       (gp.partial && gp.target ? '<span class="pbar big"><i style="width:' + Math.min(100, (gp.paid / gp.target) * 100).toFixed(1) + '%"></i></span>' : '') +
-      '<p class="big-s">Due ' + MON3[pm-1] + ' ' + due.getDate() + ' from ' + esc(srcOf(b.sourceId).name) + '.' +
-        (gp.scheduled > 0 && !gp.paid ? ' Nothing comes off until ' + shortDate(gp.nextDate) + '.'
+      '<p class="big-s">Due ' + MON3[pm-1] + ' ' + due.getDate() + ' ' + esc(viaWords(b.sourceId)) + '.' +
+        (gp.scheduled > 0 && !gp.paid ? (viaCard ? ' It isn\u2019t counted on the card until then.' : ' Nothing comes off until ' + shortDate(gp.nextDate) + '.')
           : gp.n && !gp.done ? ' ' + money(gp.paid, b.currency) + ' paid so far' + (gp.target ? ' of ' + money(gp.target, b.currency) : '') + '.' : '') +
-        (!gp.done && !gp.skipped && autoBill(b) ? ' Ticks itself when the bank shows it.' : '') + (b.note ? ' ' + esc(b.note) + '.' : '') + '</p>' +
+        (!gp.done && !gp.skipped && autoBill(b) ? ' Ticks itself when the bank shows it.' : '') + (b.note ? ' ' + esc(b.note) + '.' : '') + '</p>' + fitNoteHTML(fit) +
       '<div class="acts' + (gp.done || gp.skipped ? '' : ' three') + '">' +
         (gp.skipped ? '<button class="act main" id="unskipPay">Something is owed</button>'
           : gp.done ? '<button class="act' + (gp.n > 1 && !short ? ' wide' : '') + '" id="addPay">Add a payment</button>' +
@@ -2764,8 +2762,7 @@ function renderSheet(){
                 '<input type="number" inputmode="decimal" step="0.01" data-pf="amount" value="' +
                   (x.amount || 0) + '" aria-label="Amount of payment ' + (i+1) + '">' +
                 '<select data-pf="sourceId" aria-label="Source of payment ' + (i+1) + '">' +
-                  S.sources.map(s => '<option value="' + esc(s.id) + '"' +
-                    (s.id === x.sourceId ? " selected" : "") + '>' + esc(s.name) + '</option>').join("") +
+                  sourceOptions(x.sourceId, b.currency, ownerCard) +
                 '</select>' +
               '</div>' +
               '<button class="paydel" data-delpay="' + esc(x.id) + '" aria-label="Remove payment ' + (i+1) + '">' +
@@ -2795,7 +2792,8 @@ function renderSheet(){
           '</select></div>' +
         '</div>' +
         '<div class="field"><label for="bSrc">Default source</label>' +
-          '<select id="bSrc">' + srcOptionsBill + '</select></div>' +
+          '<select id="bSrc">' + sourceOptions(b.sourceId, b.currency, ownerCard) + '</select></div>' +
+        (viaCard ? '<div class="hint">Goes on your ' + esc(displayName(viaCard)) + ' card. You\u2019ll be told ahead of time if it won\u2019t fit.</div>' : '') +
         '<div class="two">' +
           '<div class="field"><label for="bDay">Due day</label><select id="bDay">' + dayOptions + '</select></div>' +
           '<div class="field"><label for="bFreq">Repeats</label><select id="bFreq">' + freqOptions + '</select></div>' +
@@ -2817,6 +2815,10 @@ function renderSheet(){
           '</select></div>' +
           '<div class="hint">For a bill like “pay back the card the rent went on”: its payments come off that card' +
             (b.payLinkedAt ? ' (counted from ' + shortDate(b.payLinkedAt) + ')' : ' from today on') + '.</div>') +
+        (!bankStatus() || ownerCard || b.currency !== "USD" || (autoBill(b) && !b.payee) ? '' :
+          '<div class="field"><label for="bPayee">Name on the bank statement</label>' +
+            '<input type="text" id="bPayee" maxlength="40" autocapitalize="words" placeholder="e.g. City Power" value="' + esc(b.payee || "") + '"></div>' +
+          '<div class="hint">Optional. The bill then ticks itself when the bank shows a payment to that name for about the usual amount.</div>') +
         '<div class="field"><label for="bNote">Note</label>' +
           '<input type="text" id="bNote" placeholder="optional" value="' + esc(b.note) + '"></div>' +
         '<div><button class="ghost" id="archBtn">' + (b.archived ? "Show this bill again" : "Hide this bill") + '</button>' +
@@ -2847,7 +2849,7 @@ function wireSheet(b, pk){
         const f = inp.dataset.pf;
         if(f === "amount") rec.amount = Math.max(0, parseFloat(e.target.value) || 0);
         else if(f === "date"){ rec.date = e.target.value || rec.date; if(rec.date > todayISO) rec.planned = rec.arranged = true; }
-        else rec[f] = e.target.value;
+        else rec[f] = f === "sourceId" ? pickSource(e.target.value) : e.target.value;
         rec.updatedAt = new Date().toISOString();
         save();
         renderSheet();   // totals above the list have to follow the edit
@@ -2887,7 +2889,13 @@ function wireSheet(b, pk){
   on("#bName","onchange", e => { b.name = e.target.value.trim(); $("#sheetTitle").textContent = b.name || "New bill"; UI.draft = false; patch(); });
   on("#bAmt", "onchange", e => { b.amount = parseFloat(e.target.value) || 0; patch(); });
   on("#bCur", "onchange", e => { b.currency = e.target.value; patch(); });
-  on("#bSrc", "onchange", e => { b.sourceId = e.target.value; patch(); });
+  on("#bSrc", "onchange", e => {
+    const was = b.sourceId; b.sourceId = pickSource(e.target.value);
+    // what is planned but hasn't happened follows the bill
+    for(const p of S.payments) if(p.billId === b.id && p.planned && p.sourceId === was){ p.sourceId = b.sourceId; p.updatedAt = new Date().toISOString(); }
+    patch(); renderSheet();
+  });
+  on("#bPayee","onchange", e => { const v = e.target.value.trim(); if(v) b.payee = v; else delete b.payee; patch(); });
   on("#bDay", "onchange", e => { b.dueDay = parseInt(e.target.value,10) || 1; patch(); });
   on("#bNote","onchange", e => { b.note = e.target.value.trim(); patch(); });
   on("#bPays","onchange", e => {
@@ -2986,6 +2994,80 @@ function cardNamedLike(x){
   const hits = activeCards().filter(c => normName(c.name) === want);
   return hits.length === 1 ? hits[0] : null;
 }
+/** The sources to choose from. A card can be picked directly, so a bill can go
+ *  on it without setting anything up first. `own`: the bill's own card, if any. */
+function sourceOptions(sel, cur, own){
+  const opt = (v, name) => '<option value="' + esc(v) + '"' + (v === sel ? ' selected' : '') + '>' + esc(name) + '</option>';
+  const cards = activeCards().filter(c => !c.closed && c.currency === cur && c.id !== (own && own.id));
+  const on = new Map(S.sources.map(s => [s.id, srcCard(s.id)]).filter(x => x[1]));
+  const taken = new Set([...on.values()].map(c => c.id));
+  const plain = S.sources.filter(s => !on.has(s.id)), charged = S.sources.filter(s => on.has(s.id) && (s.id === sel || cards.some(c => c.id === on.get(s.id).id)));
+  return plain.map(s => opt(s.id, s.name)).join("") + (charged.length || cards.length
+    ? '<optgroup label="Charged to a card">' + charged.map(s => opt(s.id, s.name)).join("") +
+      cards.filter(c => !taken.has(c.id)).map(c => opt("card:" + c.id, displayName(c))).join("") + '</optgroup>' : '');
+}
+/** What was picked, as a source id. A card's source is made the first time. */
+function pickSource(v){
+  if(!v.startsWith("card:")) return v;
+  const c = cardOf(v.slice(5)); if(!c) return (S.sources[0] || {}).id || "";
+  const has = S.sources.find(s => (srcCard(s.id) || {}).id === c.id); if(has) return has.id;
+  const s = {id:uid(), name:displayName(c).slice(0, 40), color:"#5C6670", accountId:"", cardId:c.id, linkedAt:todayISO};
+  S.sources.push(s); return s.id;
+}
+/** "from" an account, or "on" when it goes on a card. */
+const viaWords = id => (srcCard(id) ? "on " : "from ") + srcOf(id).name;
+
+/* ── will it fit on the card? ───────────────────────────────────────
+   Walks the next weeks on one card, in date order: bills that go on it,
+   the payments you have planned to it, and interest. A payment you have
+   not planned is not counted, because it may not happen.              */
+const FIT_DAYS = 45, FIT_LEAD = 4, FIT_LATE = 10;      // a payment needs a few days to free up room
+function fitEvents(c){
+  const out = [], now = new Date(todayISO + "T00:00:00"), end = new Date(now); end.setDate(end.getDate() + FIT_DAYS);
+  const add = (d, n, b) => { if(d <= iso(end)) out.push({date:d < todayISO ? todayISO : d, n, name:billDisplayName(b)}); };
+  for(const p of S.payments){
+    const b = p.planned && p.status === "paid" && billOf(p.billId); if(!b || b.archived) continue;
+    if(chargesCard(p, c)) add(p.date, p.amount || 0, b);
+    else if(p.billId === c.billId || paysCardOff(p, c)) add(p.date, -(p.amount || 0), b);
+  }
+  for(let k = 0; k < 3; k++){
+    const first = new Date(now.getFullYear(), now.getMonth() + k, 1), y = first.getFullYear(), m = first.getMonth(), pk = periodKey(y, m);
+    if(S.startPeriod && pk < S.startPeriod) continue;
+    for(const b of S.bills){
+      if(b.archived || b.id === c.billId || !isDue(b, y, m)) continue;
+      const on = srcCard(b.sourceId), sign = on && on.id === c.id ? 1 : b.payCardId === c.id ? -1 : 0; if(!sign) continue;
+      const g = progressOf(b, pk), left = g.skipped || g.done ? 0 : (b.amount || 0) - g.paid - g.scheduled - (g.pendingAmt || 0);
+      const due = dueDate(b, y, m); if(left < 0.5 || daysBetween(due, now) > FIT_LATE) continue;
+      add(iso(due), sign * left, b);
+    }
+  }
+  return out.sort((a,b) => a.date.localeCompare(b.date) || a.n - b.n);
+}
+/** The first bill that won't fit on this card, and what to pay to make room. */
+function cardFit(c){
+  if(c.closed || c.archived || !c.limit || !c.confirmedAt) return null;
+  const s = cardState(c), now = new Date(todayISO + "T00:00:00"); let run = s.estimate, planned = 0;
+  for(const e of fitEvents(c)){
+    run = Math.max(0, run + e.n); if(e.n < 0){ planned -= e.n; continue; }
+    const days = Math.round((new Date(e.date + "T00:00:00") - now) / 864e5);
+    const interest = accrued(c, (s.age || 0) + days) - s.interest, over = run + interest - c.limit;
+    if(over < 1) continue;
+    const by = new Date(now); by.setDate(by.getDate() + Math.max(0, days - FIT_LEAD));
+    return {card:c, name:e.name, amount:e.n, date:e.date, free:s.avail, need:Math.ceil(over), by:iso(by), planned, interest, key:c.id + "|fit|" + e.date};
+  }
+  return null;
+}
+const fitPay = f => money(f.need, f.card.currency).replace(/\.00$/, "");
+const fitWords = f => money(f.amount, f.card.currency) + ' for ' + esc(f.name) + ' goes on it ' + (f.date === todayISO ? 'today' : shortDate(f.date)) + ', and ' +
+  (f.free > 0 ? 'only ' + money(f.free, f.card.currency) + ' is free now' : 'it is already full') + '. Pay about ' + fitPay(f) + ' ' +
+  (f.by === todayISO ? 'now' : 'by ' + shortDate(f.by)) + ' to make room' + (f.planned ? ', on top of what you planned' : '') + (f.interest >= 1 ? '. That includes interest' : '') + '.';
+const openFits = () => activeCards().map(cardFit).filter(f => f && !isPutAway(f.key));
+const fitRowHTML = f => '<div class="li"><span class="ic warn">' + I.alert + '</span>' +
+  '<button class="t wrap" style="text-align:left" data-card="' + esc(f.card.id) + '"><b>Pay ' + fitPay(f) + (f.planned ? ' more' : '') + ' to ' + esc(displayName(f.card)) + (f.by === todayISO ? ' now' : ' by ' + shortDate(f.by)) + '</b><span>So ' +
+    esc(f.name) + ', ' + money(f.amount, f.card.currency) + ', fits on it ' + (f.date === todayISO ? 'today' : shortDate(f.date)) + '.</span></button>' +
+  '<button class="go-btn" data-later="' + esc(f.key) + '" aria-label="Remind me about ' + esc(displayName(f.card)) + ' next week">Later</button></div>';
+const fitNoteHTML = f => f ? '<div class="autonote fault warn">' + I.alert + '<span><b>Won\u2019t fit yet</b>' + fitWords(f) + '</span></div>' : '';
+
 /** A paid payment whose money goes onto card c (charged or transferred). */
 function chargesCard(p, c){
   const x = S.sources.find(s => s.id === p.sourceId);
@@ -3380,7 +3462,7 @@ function renderCardSheet(){
         : s.avail < 0 ? money(-s.avail, c.currency) + ' over the ' + money(s.limit, c.currency) + ' limit.'
         : money(s.avail, c.currency) + ' free of ' + money(s.limit, c.currency) + ', ' + Math.round((s.util || 0) * 100) + '% used.') +
         (c.confirmedAt ? ' ' + (c.confirmedFrom === "simplefin" ? 'Read from the bank ' : 'You read it ') + (s.age === 0 ? 'today' : shortDate(c.confirmedAt)) + '.' : ' Balance never read.') + '</p>' +
-      autoNoteHTML(auto, syncFault("card", c)) + (auto ? '' : '<div class="acts">' + acts + '</div>') +
+      fitNoteHTML(cardFit(c)) + autoNoteHTML(auto, syncFault("card", c)) + (auto ? '' : '<div class="acts">' + acts + '</div>') +
 
       (s.moved ? '<div class="mini" style="margin-top:16px"><div class="mini-row"><span>' + (c.confirmedFrom === "simplefin" ? 'Bank balance' : 'Balance you read') + '</span>' +
           '<span class="a num soft">' + money(s.confirmed, c.currency) + '</span></div>' : '') +
