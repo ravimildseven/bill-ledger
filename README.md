@@ -8,7 +8,7 @@ per bill per month, so editing this month never overwrites last month.
 - Monthly / quarterly / half-yearly / yearly / one-time schedules, so a bill only
   shows up in the months it's genuinely due
 - Two currencies side by side with separate totals
-- List or tile layout
+- List or tile layout for bills
 - Light and dark themes
 
 ## Privacy
@@ -107,13 +107,22 @@ but the bank's last balance doesn't include it yet. The lines add up: bank balan
 while this month's bill is marked *nothing owed*, a card that owes money with no
 bill to remind you, and any card, loan or account balance over 14 days old.
 
-## When the banks last synced
+## Cards that update themselves
 
-If a nightly job updates your balances, it can leave a note at
-`simplefin/status.json` beside the ledger. The Cards page then shows **Banks last
-synced** with the time; tap it to see each account and the ones you update
-yourself. If an account was missed, the run failed, or nothing has run for 36
-hours, the line turns orange and also appears on Bills. No note, no line.
+If a nightly job reads your banks, it can keep the balances current and file every
+purchase, refund, payment and money in for you. It leaves a note beside the ledger,
+`simplefin/status.json`, naming the cards, accounts and loans it looks after. The
+app then splits the Cards page in two:
+
+- **Updated for you**: nothing to type. Opening one shows its recent transactions;
+  the logging buttons are tucked under *Enter something by hand*.
+- **Update these yourself**: the cards that can't sync, longest since updated first,
+  each with one **Update** button.
+
+Bills the job can recognise say *ticks itself*. **Banks last synced** shows when it
+last ran and what it added; tap it to see each account. If an account was missed,
+the run failed, or nothing has run for 36 hours, the line turns orange and also
+appears on Bills. With no note, every card is by hand and nothing is split.
 
 ## Closed cards
 
@@ -130,7 +139,7 @@ their own, so you only redo this when you add or change a bill.
 
 Tick **Also remind me to update each card's balance** and each card with a
 statement day also gets a monthly 9am reminder the morning after its statement
-closes — when the card app's figure is freshest — pointing you at
+closes (cards that update themselves are left out) — when the card app's figure is freshest — pointing you at
 **Update balance**, which then shows anything you forgot to log.
 
 It generates a standard `.ics` file, so the OS does the reminding: no notification
