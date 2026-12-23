@@ -161,6 +161,8 @@ send there does leave your account, and is filed under *Investing*.
 **Update now**, on the bank page, runs the same job on the spot: it saves
 `simplefin/run-now.json`, and the workflow starts when that file changes. It waits
 10 minutes after a run and stops at 12 runs in a day.
+The request is remembered on the phone, so you can leave the app while it runs. If no
+answer comes within 4 minutes, the bank page says so and you can try again.
 
 The note's `login` list marks cards you keep by hand that are connected but signed out.
 

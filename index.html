@@ -1707,13 +1707,15 @@ function bankStatus(){
   try{ return readBankStatus(JSON.parse(localStorage.getItem(BANK_KEY) || "null")); }catch(e){ return null; }
 }
 const bankFile = name => { const p = syncCfg().path || ""; return p.slice(0, p.lastIndexOf("/") + 1) + "simplefin/" + name; };
+/** True when GitHub answered with a readable note. */
 async function pullBankStatus(){
   try{
     const res = await ghReq("GET", null, bankFile("status.json"));
-    if(res.status === 404){ localStorage.removeItem(BANK_KEY); return; }
-    if(!res.ok) return;
+    if(res.status === 404){ localStorage.removeItem(BANK_KEY); return false; }
+    if(!res.ok) return false;
     const s = readBankStatus(JSON.parse(b64dec((await res.json()).content)));
     if(s) localStorage.setItem(BANK_KEY, JSON.stringify(s));
+    return !!s;
   }catch(e){ /* the last note we have still stands, and shows its own date */ }
 }
 /** Does the nightly refresh look after this card, account or loan? Then there is
@@ -1751,7 +1753,14 @@ const faultsFirst = (type, list) => {
 /* "Update now": saving a small file beside the ledger starts the same job that
    runs at night. The job reads nothing from the file, and keeps the same limits,
    because SimpleFIN closes access that asks far too often.                    */
-const ASK_GAP = 10 * 6e4, ASK_MAX = 12, ASK_WAIT = 3 * 6e4;
+const ASK_GAP = 10 * 6e4, ASK_MAX = 12, ASK_WAIT = 4 * 6e4, ASKED_KEY = "billLedger.asked";
+/* What was asked for, kept on the phone, so leaving or closing the app loses
+   nothing: {at, before: the last run then, failed: it never answered}.      */
+function asked(){ try{ return JSON.parse(localStorage.getItem(ASKED_KEY) || "null"); }catch(e){ return null; } }
+function setAsked(a){ if(a) localStorage.setItem(ASKED_KEY, JSON.stringify(a)); else localStorage.removeItem(ASKED_KEY); }
+const nap = ms => new Promise(r => setTimeout(r, ms));
+const onBankPage = () => UI.sheet === "data" && UI.dataSec === "bank" && $("#sheet").classList.contains("on");
+const showBankPage = () => { if(onBankPage()) openData(); };
 /** Why it can't be asked right now, or "". */
 function askHeld(){
   const s = bankStatus(); if(!s) return "Nothing is being updated automatically yet.";
@@ -1761,10 +1770,7 @@ function askHeld(){
 }
 async function askBanks(){
   if(UI.asking || !syncReady()) return;
-  UI.asking = true;
-  const show = () => { if(UI.sheet === "data" && UI.dataSec === "bank" && $("#sheet").classList.contains("on")) openData(); };
-  const nap = ms => new Promise(r => setTimeout(r, ms));
-  show();
+  UI.asking = true; showBankPage();
   try{
     await pullBankStatus();                          // another device, or the night, may have just run it
     const held = askHeld(), before = (bankStatus() || {at:0}).at;
@@ -1779,19 +1785,40 @@ async function askBanks(){
       if(res.ok) break;
       if(i || (res.status !== 409 && res.status !== 422)) throw new Error(ghErr(res.status));
     }
-    for(const end = Date.now() + ASK_WAIT; Date.now() < end; ){
-      await nap(5000);
-      await pullBankStatus();
-      const s = bankStatus();
-      if(!s || s.at <= before) continue;
-      while(syncing) await nap(300);
-      await syncBoot();                              // brings in what the job filed
-      return void toast(s.err ? "The update failed. Your balances are unchanged." : bankSync().sub, 3600);
-    }
-    toast("No answer yet. It will show here by itself once it finishes.", 4200);
+    setAsked({at:Date.now(), before});
   }catch(e){ toast(e.message, 3600); }
-  finally{ UI.asking = false; render(); show(); }
+  finally{ UI.asking = false; showBankPage(); }
+  watchAsk();
 }
+/** Waits for the run that was asked for. Also called on opening the app and on
+ *  coming back to it: the job runs at GitHub whether or not the app is open.  */
+async function watchAsk(){
+  let a = asked();
+  if(UI.asking || !a || !syncReady()) return;
+  UI.asking = !a.failed; showBankPage();
+  try{
+    for(;;){
+      const heard = await pullBankStatus(), s = bankStatus();
+      if(s && s.at > a.before){
+        setAsked(null);
+        while(syncing) await nap(300);
+        await syncBoot();                            // brings in what the job filed
+        return void toast(s.err ? "The update failed. It tries again tonight." : bankSync().sub, 3600);
+      }
+      if(a.failed) return;
+      if(Date.now() - a.at > ASK_WAIT){
+        if(heard){ setAsked({...a, failed:true}); return void toast("The bank update didn\u2019t finish. You can try again.", 4200); }
+        if(Date.now() - a.at > 2 * ASK_WAIT) return;                  // no connection: look again next time
+      }
+      await nap(5000);
+    }
+  }finally{ UI.asking = false; render(); showBankPage(); }
+}
+/* the wait on the button counts down while its page is open */
+setInterval(() => {
+  if(document.visibilityState !== "visible" || UI.asking || !onBankPage()) return;
+  if(askHeld() !== UI.heldShown) openData();
+}, 10000);
 /** A bill the refresh ticks when it sees the money leave. */
 const autoBill = b => { const s = bankStatus(); return !!(s && s.bills.includes(b.id)); };
 function bankWhen(ts){
@@ -1826,10 +1853,11 @@ function bankSyncHTML(){
 /** Each account the nightly refresh looks after, and when it was last read. */
 function bankSectionHTML(){
   const b = bankSync(); if(!b) return '<div class="sec hint">Nothing is being updated automatically yet.</div>';
-  const held = askHeld();
+  const held = UI.heldShown = askHeld(), a = asked();
   return '<div class="sec"><p class="hint" style="margin-bottom:12px">' + esc(b.title) + '. ' + esc(b.sub) + '.</p>' +
+    (a && a.failed && !UI.asking ? '<div class="autonote fault bad" style="margin:0 0 14px">' + I.alert + '<span><b>The last try didn\u2019t finish</b>You asked ' + bankWhen(a.at) + ', and no answer came back. Try again.</span></div>' : '') +
     '<button class="primary" id="askBanks"' + (UI.asking || held ? ' disabled' : '') + '>' + (UI.asking ? 'Updating\u2026' : 'Update now') + '</button>' +
-    '<p class="hint" style="margin-top:10px" aria-live="polite">' + (UI.asking ? 'This takes about a minute. You can carry on using the app.' : held ? esc(held) :
+    '<p class="hint" style="margin-top:10px" aria-live="polite">' + (UI.asking ? 'This takes about a minute. You can leave the app: it carries on without it, and this page catches up when you come back.' : held ? esc(held) :
       'SimpleFIN reads each bank about once a day, at its own time. This brings in anything it has read since the last update.') + '</p></div>' +
     '<div class="sec"><div class="eyebrow">Last read from each bank</div><div class="mini">' +
     b.items.map(x => '<div class="mini-row"><span>' + esc(x.name) + '</span><span class="a ' + (x.fault ? 'flt-' + x.fault.level : 'soft') + '">' +
@@ -4977,7 +5005,10 @@ async function freshen(){
 }
 /* coming back to the app picks up anything logged from the shortcut */
 document.addEventListener("visibilitychange", () => {
-  if(document.visibilityState === "visible") freshen();
+  if(document.visibilityState === "visible"){
+    freshen(); watchAsk();
+    if(onBankPage() && !UI.asking) pullBankStatus().then(() => { if(!UI.asking) showBankPage(); });
+  }
   if(document.visibilityState !== "visible" || $("#sheet").classList.contains("on")) return;
   if(Date.now() - (UI.lastBoot || 0) < 15000) return;
   syncBoot();
@@ -4987,6 +5018,7 @@ applyTheme();
 saveLocal();   // persist the starter list on first open
 render();
 syncBoot();    // no-op unless GitHub sync is switched on
+watchAsk();    // an update asked for before the app was closed
 freshen();
 // …/bill-ledger/#add opens straight into Log a spend
 if(/^#(add|log|spend)$/i.test(location.hash) || /[?&](add|log)\b/i.test(location.search)){
