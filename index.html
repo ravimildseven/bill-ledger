@@ -1103,6 +1103,7 @@ const I = {
   bell:'<svg viewBox="0 0 24 24"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1H5zM10.3 20h3.4"/></svg>',
   phone:'<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.6"/><path d="M11 18h2"/></svg>',
   tap:'<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.6"/><path d="M3 10h18"/></svg>',
+  grow:'<svg viewBox="0 0 24 24"><path d="M4 16.5l5.500-5.500 3.500 3.500L20 7.500M15 7.500h5v5"/></svg>',
   loan:'<svg viewBox="0 0 24 24"><path d="M6.5 17.5l11-11"/><circle cx="7.800" cy="7.800" r="2.100"/><circle cx="16.200" cy="16.200" r="2.100"/></svg>',
   link:'<svg viewBox="0 0 24 24"><path d="M10 14a3.6 3.6 0 0 0 5.2 0l3-3A3.7 3.7 0 0 0 13 5.800l-1 1M14 10a3.600 3.600 0 0 0-5.200 0l-3 3A3.700 3.700 0 0 0 11 18.200l1-1"/></svg>',
   box:'<svg viewBox="0 0 24 24"><path d="M4 5h16v4H4zM5.500 9v10h13V9M10 13h4"/></svg>',
@@ -1658,7 +1659,48 @@ function readBankStatus(j){
     items:(Array.isArray(j.items) ? j.items : []).slice(0, 60).filter(x => x && typeof x === "object").map(x =>
       ({type:txt(x.type, 8), id:txt(x.id, 60), name:txt(x.name, 60), at:Number(x.at) || 0, why:txt(x.why, 200)})),
     login:(Array.isArray(j.login) ? j.login : []).slice(0, 20).filter(x => x && typeof x === "object").map(x =>
-      ({type:txt(x.type, 8), id:txt(x.id, 60), why:txt(x.why, 200)}))};
+      ({type:txt(x.type, 8), id:txt(x.id, 60), why:txt(x.why, 200)})),
+    invest:(Array.isArray(j.invest) ? j.invest : []).slice(0, 20).filter(x => x && typeof x === "object" && Number.isFinite(Number(x.value))).map(x =>
+      ({id:txt(x.id, 60), name:txt(x.name, 60) || "Investment", value:Number(x.value), cash:Number(x.cash) || 0, at:Number(x.at) || 0,
+        holds:(Array.isArray(x.holds) ? x.holds : []).slice(0, 40).filter(h => Array.isArray(h) && Number.isFinite(Number(h[1]))).map(h => [txt(h[0], 24), Number(h[1])]),
+        from:x.from && /^\d{4}-\d{2}-\d{2}$/.test(x.from.day) && Number.isFinite(Number(x.from.value)) ? {day:x.from.day, value:Number(x.from.value)} : null}))};
+}
+/* Investments are only shown. They come with the bank note, not the ledger, so
+   a market move never looks like spending, money in or something you owe.     */
+const investments = () => (bankStatus() || {invest:[]}).invest;
+/** What you sent there after that day, less what came back, as your accounts saw it. */
+function investPutIn(x, day){
+  const w = normName(x.name).split(" ")[0]; if(!w) return 0;
+  return movements().filter(m => m.cash && m.currency === "USD" && (m.date || "") > day && normName(m.label).includes(w))
+    .reduce((n,m) => n + (m.dir === "in" ? -m.amount : m.amount), 0);
+}
+const upDown = n => Math.abs(n) < 0.005 ? "No change" : (n > 0 ? "Up " : "Down ") + money(Math.abs(n), "USD");
+function investHTML(){
+  const list = investments(); if(!list.length) return "";
+  return '<section class="block"><div class="block-h"><h2>Investments</h2>' + (list.length > 1 ? '<span>' + money(list.reduce((n,x) => n + x.value, 0), "USD") + ' in all</span>' : '') + '</div><div class="panel">' +
+    faultsFirst("invest", list).map(x => { const f = syncFault("invest", x);
+      return '<button class="li' + faultClass(f) + '" data-invest="' + esc(x.id) + '"><span class="ic' + (f ? ' ' + f.level : '') + '">' + I.grow + '</span><span class="t"><b>' + esc(x.name) + '</b>' + faultLine(f) +
+        '<span>' + (x.from ? upDown(x.value - x.from.value) + ' since ' + shortDate(x.from.day) : 'Updated ' + bankWhen(x.at).split(",")[0]) + '</span></span><span class="r"><b>' + money(x.value, "USD") + '</b></span></button>'; }).join("") + '</div></section>';
+}
+function openInvest(id){
+  const x = investments().find(x => x.id === id); if(!x) return closeSheet();
+  UI.sheet = "invest"; UI.billId = null; UI.cardId = null;
+  const f = syncFault("invest", x), row = (a, b, c) => '<div class="mini-row"><span>' + a + '</span><span class="a num ' + (c || 'soft') + '">' + b + '</span></div>';
+  const signed = n => (Math.abs(n) < 0.005 ? "" : n < 0 ? "\u2212" : "+") + money(Math.abs(n), "USD"), put = x.from ? investPutIn(x, x.from.day) : 0, rest = x.from ? x.value - x.from.value - put : 0;
+  $("#sheetTitle").textContent = x.name;
+  $("#sheetBody").innerHTML = '<div class="sec"><p class="big-l">Worth</p><p class="big-n">' + money(x.value, "USD") + '</p>' +
+      '<p class="big-s">Read ' + bankWhen(x.at) + '. Not counted in what you owe or in your accounts.</p>' +
+      (f ? '<div class="autonote fault ' + f.level + '">' + I.alert + '<span><b>' + f.label + '</b>' + esc(f.fix) + ' This is the last value it sent.</span></div>'
+         : '<div class="autonote">' + I.check + '<span>Updates itself every night. Nothing to type.</span></div>') + '</div>' +
+    '<div class="sec"><div class="eyebrow">How it moved</div>' + (x.from
+      ? '<div class="mini">' + row("On " + shortDate(x.from.day), money(x.from.value, "USD")) + row(put < 0 ? "You took out" : "You put in", signed(put)) +
+          row("Market and dividends", signed(rest), rest > 0 ? "good" : "soft") + row("Now", money(x.value, "USD")) + '</div>' +
+        '<p class="hint" style="margin-top:10px">New money can take a few days to arrive, so the market line can look low just after a deposit.</p>'
+      : '<p class="hint">Today is the first reading. From tomorrow you will see how it moves, and how much of that is money you put in.</p>') + '</div>' +
+    (x.holds.length ? '<div class="sec"><div class="eyebrow">What it holds</div><div class="mini">' + x.holds.map(h => row(esc(h[0]), money(h[1], "USD"))).join("") +
+      (x.cash >= 1 ? row("Cash not invested", money(x.cash, "USD")) : '') + '</div></div>' : '');
+  $("#scrim").classList.add("on");
+  $("#sheet").classList.add("on");
 }
 function bankStatus(){
   if(!syncReady()) return null;
@@ -1716,8 +1758,8 @@ function bankWhen(ts){
 /** {title, sub, bad, items}: one reading of the note, for both pages. */
 function bankSync(){
   const s = bankStatus(); if(!s) return null;
-  const lists = {card:activeCards(), acct:S.accounts, loan:activeLoans()};
-  const label = {card:displayName, acct:acctLabel, loan:l => l.name || "Loan"};
+  const lists = {card:activeCards(), acct:S.accounts, loan:activeLoans(), invest:s.invest};
+  const label = {card:displayName, acct:acctLabel, loan:l => l.name || "Loan", invest:x => x.name};
   const items = [...s.items, ...s.login.map(x => ({...x, own:true}))].map(x => { const h = (lists[x.type] || []).find(r => r.id === x.id);
     return h ? {...x, name:label[x.type](h), fault:syncFault(x.type, h)} : null; }).filter(Boolean)
     .sort((a,b) => (b.why ? 1 : 0) - (a.why ? 1 : 0));
@@ -1799,7 +1841,7 @@ function cardsHTML(){
   out += groups.map(([cur, list]) =>
     '<section class="block"><div class="block-h"><h2>' + (groups.length > 1 ? (cur === "INR" ? "India cards" : "US cards") : "Cards") + '</h2>' +
       (own.length ? '<span>Update by themselves</span>' : '') + '</div><div class="panel">' + list.map(row).join("") + '</div></section>').join("");
-  out += moneyHTML();
+  out += moneyHTML() + investHTML();
   const folds = chargesHTML() + planHTML() + (quiet.length
     ? '<details class="fold"><summary><span class="eyebrow">Cards with no balance</span><span class="foldsum">' + quiet.length + '</span><span class="chev" aria-hidden="true"></span></summary>' +
       '<div class="panel">' + quiet.map(row).join("") + '</div></details>' : '');
@@ -4145,7 +4187,7 @@ $("#importFile").onchange = e => {
    Cards are ordered by when you last used them, so the usual one is
    already picked; the keypad comes up on the same tap that opens it.   */
 const CATS = ["Groceries","Dining","Fuel","Shopping","Home","Kids","Health",
-              "Travel","Gifts","Fun","Bills","Other"];
+              "Travel","Gifts","Fun","Bills","Investing","Other"];
 const normName = v => String(v == null ? "" : v).trim().toLowerCase().replace(/\s+/g, " ");
 const parseAmt = v => {
   const n = parseFloat(String(v == null ? "" : v).replace(/,/g, "").replace(/[^0-9.]/g, ""));
@@ -4695,6 +4737,8 @@ $("#main").addEventListener("click", e => {
   if(md){ S.payMode = md.dataset.mode2; save(); render(); return; }
   const acct = e.target.closest("[data-editacct]");
   if(acct){ openAccount(acct.dataset.editacct); return; }
+  const inv = e.target.closest("[data-invest]");
+  if(inv){ openInvest(inv.dataset.invest); return; }
   const ln = e.target.closest("[data-editloan]");
   if(ln){ openLoan(ln.dataset.editloan); return; }
   const act = e.target.closest("[data-act]");

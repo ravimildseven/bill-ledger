@@ -18,7 +18,7 @@ per bill per month, so editing this month never overwrites last month.
   the month arrows filters by country or account and switches list or tiles.
 - **Accounts**: what you owe, what is in your accounts and what is free on cards.
   Cards you update yourself come first, then the ones that update themselves, bank
-  accounts and loans.
+  accounts, loans and investments.
 - **Activity**: one month or week at a time, one currency at a time. Tap a bar to
   change the period.
 - **More**: settings, one line each: sync, backup, reminders, the iPhone shortcuts,
@@ -152,6 +152,11 @@ list, with the reason under its name. Opening it says what to do.
 | Red | *Didn't sync* | Nothing came back; it tries again the next night |
 | Amber | *Bank is running behind* | The bank's own balance is over 4 days old |
 | Amber | *Check balance* | The bank's number looked wrong, so yours was kept |
+
+**Investments** come with the same note (`invest`) and are only shown: what each is
+worth, how that moved since the end of last month, how much of it you put in, and what
+it holds. They never count as money you owe, have in an account or spend. The money you
+send there does leave your account, and is filed under *Investing*.
 
 The note's `login` list marks cards you keep by hand that are connected but signed out.
 
