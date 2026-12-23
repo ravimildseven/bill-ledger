@@ -410,6 +410,13 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:0}
 .qa-when{display:flex; gap:8px; align-items:center}
 .qa-when input[type="date"]{flex:1; min-width:0; min-height:42px; padding:0 14px; border:0; border-radius:99px; background:var(--surface-2); font-size:15px; -webkit-appearance:none; appearance:none}
 .qa-go{position:sticky; bottom:0; z-index:2; box-shadow:0 0 0 10px var(--sheet)}
+.opts .li{padding:11px 0}
+.opts > * + *{border-top:1px solid var(--line-soft)}
+.pick-n{font-size:32px; font-weight:700; letter-spacing:-.035em; line-height:1.15; overflow-wrap:anywhere}
+.pick-r{font-size:17px; font-weight:600; color:var(--ok); margin-top:4px}
+.asklink{display:flex; align-items:center; gap:10px; min-height:48px; padding:0 14px; border-radius:var(--r-m); background:var(--accent-soft); color:var(--accent); font-size:15px; font-weight:600; text-align:left}
+.asklink svg{width:20px; height:20px}
+.asklink span{flex:1}
 .balexp{text-align:center}
 .balexp span,.balexp i{display:block; font-style:normal; font-size:14px; color:var(--muted)}
 .balexp b{display:block; font-size:24px; font-weight:650; letter-spacing:-.025em}
@@ -524,7 +531,7 @@ function seed(){
     version:1, sources, bills, payments:[], theme:null, viewMode:"list", lastBackup:null,
     updatedAt: 0,          // a fresh seed must never win a sync race
     pristine: true,
-    cards:[], spends:[], statements:[], loans:[], accounts:[],
+    cards:[], spends:[], statements:[], loans:[], accounts:[], perks:[],
     sync:{on:false, owner:"", repo:"", path:"bill-ledger.json", sha:null, at:null, err:null},
     // months before this are "not tracked yet", not overdue
     startPeriod: d0.getFullYear() + "-" + String(d0.getMonth()+1).padStart(2,"0")
@@ -566,7 +573,7 @@ const S = load();
 if(!S.sources || !S.bills) Object.assign(S, seed());
 if(!S.payments) S.payments = [];
 if(!S.viewMode) S.viewMode = "list";
-for(const k of ["cards","spends","statements","loans","accounts"])
+for(const k of ["cards","spends","statements","loans","accounts","perks"])
   if(!Array.isArray(S[k])) S[k] = [];
 // a sheet hijacked mid-edit could strand a nameless draft card; sweep them
 if(S.cards.some(c => !String(c.name || "").trim()))
@@ -934,6 +941,16 @@ function cardGroups(){
    as untrusted: every field is coerced to its expected type and shape
    before it can reach the DOM. Escaping on output is the second layer;
    this is the first.                                                   */
+const PLACES = [                  // the first eight are always in sight
+  ["groceries","Groceries","Walmart, Target and warehouse clubs usually don\u2019t count as grocery stores."],
+  ["dining","Restaurants",""], ["gas","Gas",""],
+  ["costco","Costco","The warehouse takes Visa only."],
+  ["walmart","Walmart",""], ["amazon","Amazon",""], ["travel","Travel",""], ["any","Anything else",""],
+  ["costcogas","Costco gas","The pumps take Visa only."],
+  ["bestbuy","Best Buy",""], ["pharmacy","Pharmacy",""], ["home","Home improvement",""], ["dept","Department stores",""],
+  ["fun","Movies and events",""], ["utilities","Phone and utilities",""], ["streaming","Streaming",""], ["online","Other online shops",""]
+];
+const PLACE_NAME = Object.fromEntries(PLACES.map(p => [p[0], p[1]])), PLACES_FIRST = 8;
 const S_FREQ = Object.keys(FREQ);
 // strip control characters only — spaces, hyphens and ₹ must survive
 const sStr  = (v, max) => String(v == null ? "" : v)
@@ -1069,13 +1086,23 @@ function sanitize(d){
     confirmedTs:sNum(a.confirmedTs, 0) || 0, ...sPend(a.pending), ...sFrom(a.confirmedFrom)
   }).filter(a => a && a.id);
 
+  const perks = (Array.isArray(d.perks) ? d.perks : []).slice(0, 1000)
+    .filter(x => x && sId(x.id) && cardIds.has(sId(x.cardId)) && (x.kind === "offer" || PLACE_NAME[x.place]))
+    .map(x => ({
+      id:sId(x.id), cardId:sId(x.cardId), kind:x.kind === "offer" ? "offer" : "rate",
+      place:x.kind === "offer" ? "" : x.place, rate:Math.min(100, Math.max(0, sNum(x.rate, 0))),
+      shop:sStr(x.shop, 60), deal:sStr(x.deal, 80), note:sStr(x.note, 120),
+      from:x.from ? sDate(x.from) : "", until:x.until ? sDate(x.until) : "",
+      act:x.act === "todo" || x.act === "done" ? x.act : ""
+    }));
+
   const cardAlias = {};
   if(d.cardAlias && typeof d.cardAlias === "object")
     for(const [k, v] of Object.entries(d.cardAlias).slice(0, 200))
       if(cardIds.has(sId(v))) cardAlias[sStr(k, 60).toLowerCase()] = sId(v);
   return {
     version:1, sources, bills, payments, cardAlias,
-    cards, spends, statements, loans, accounts,
+    cards, spends, statements, loans, accounts, perks,
     theme:      d.theme === "dark" || d.theme === "light" ? d.theme : null,
     viewMode:   d.viewMode === "tiles" ? "tiles" : "list",
     startPeriod:sPeriod(d.startPeriod),
@@ -1573,10 +1600,10 @@ function warnRowHTML(w){
 }
 const WARN_SHOWN = 3;
 function warningsHTML(){
-  const list = openWarnings(), row = warnRowHTML, fits = openFits();
-  if(!list.length && !fits.length) return "";
+  const list = openWarnings(), row = warnRowHTML, fits = openFits(), off = perksToSwitchOn();
+  if(!list.length && !fits.length && !off.length) return "";
   const rest = list.slice(WARN_SHOWN);
-  return '<section class="block"><div class="block-h"><h2>To check</h2></div><div class="panel">' + fits.map(fitRowHTML).join("") +
+  return '<section class="block"><div class="block-h"><h2>To check</h2></div><div class="panel">' + fits.map(fitRowHTML).join("") + off.map(perkOnRowHTML).join("") +
     list.slice(0, WARN_SHOWN).map(row).join("") +
     (rest.length ? '<details class="morefold once"><summary>Show ' + rest.length + ' more<span class="chev" aria-hidden="true"></span></summary><div>' +
       rest.map(row).join("") + '</div></details>' : '') + '</div></section>';
@@ -1900,6 +1927,8 @@ function cardsHTML(){
           (Math.abs((held[cur] || 0) - after) >= 0.005 ? '<small>' + money(after, cur) + ' after pending</small>' : '') + '</div>' : '') +
         (g ? '<div><span>Free on cards</span><b>' + money(Math.max(0, g.avail), cur) + '</b><small>of ' + money(g.limit, cur) + '</small></div>' : '') + '</div>'; }).join("");
 
+  out += '<section class="block"><div class="panel"><button class="li" data-act="which"><span class="ic info">' + I.tap + '</span><span class="t"><b>Which card to use</b><span>' +
+    (S.perks.length ? "Best cashback for where you are" : "Add what each card pays back") + '</span></span><i class="go" aria-hidden="true"></i></button></div></section>';
   out += bankSyncHTML() + warningsHTML() + byHandHTML();
   const own = byHand(), quiet = own.filter(c => !inUse(c));
   const row = c => {
@@ -2351,7 +2380,7 @@ async function syncPull(){
    tell an addition from a deletion, and an edit on one side from an edit
    on both. Only a record edited on both sides falls back to the newer
    copy, except its balance reading, where the newest reading wins. The base never leaves this device.                             */
-const COLLS = ["sources","bills","payments","cards","spends","statements","loans","accounts"];
+const COLLS = ["sources","bills","payments","cards","spends","statements","loans","accounts","perks"];
 const BASE_KEY = "billLedger.syncBase";
 function recHash(r){
   const t = JSON.stringify(r, Object.keys(r).sort());   // records are flat
@@ -2542,7 +2571,7 @@ function adopt(d){
     version:1,
     sources: c.sources, bills: c.bills, payments: c.payments,
     cards: c.cards, spends: c.spends, statements: c.statements,
-    loans: c.loans, accounts: c.accounts, cardAlias: c.cardAlias,
+    loans: c.loans, accounts: c.accounts, perks: c.perks, cardAlias: c.cardAlias,
     startPeriod: c.startPeriod, viewMode: c.viewMode,
     theme: c.theme, updatedAt: c.updatedAt
   });
@@ -3649,6 +3678,7 @@ function wireCardSheet(c){
     S.cards  = S.cards.filter(x => x.id !== c.id);
     S.spends = S.spends.filter(x => x.cardId !== c.id);
     S.statements = S.statements.filter(x => x.cardId !== c.id);
+    S.perks = S.perks.filter(x => x.cardId !== c.id);
     save(); closeSheet(); toast("Deleted");
   };
 }
@@ -4440,6 +4470,7 @@ function renderQuick(){
           '<button data-qdir="in" aria-pressed="' + isIn + '">Money in</button></div></div>';
 
   $("#sheetBody").innerHTML = '<div class="qa">' +
+    (S.perks.length ? '<button class="asklink" data-qwhich="1">' + I.tap + '<span>Not paid yet? See which card to use</span><i class="go" aria-hidden="true"></i></button>' : '') +
     (cards.length && S.accounts.length
       ? '<div class="seg">' +
           '<button data-qmode="card" aria-pressed="' + (q.mode === "card") + '">On a card</button>' +
@@ -4532,6 +4563,7 @@ $("#sheetBody").addEventListener("click", e => {
   const press = (attr, el) => $("#sheetBody").querySelectorAll("[" + attr + "]").forEach(x =>
     x.setAttribute("aria-pressed", String(x === el)));
   if(d.qcard){ q.cardId = d.qcard; press("data-qcard", t); quickSync(); return; }
+  if(d.qwhich){ UI.q = null; openWhich(); return; }
   if(d.qall){ q.all = true; renderQuick(); return; }
   if(d.qacct){ q.acctId = d.qacct; press("data-qacct", t); quickSync(); return; }
   if(d.qcat){ q.cat = q.cat === d.qcat ? "" : d.qcat; q.catAuto = false; quickSync(); return; }
@@ -4560,6 +4592,203 @@ $("#sheetBody").addEventListener("keydown", e => {
   if(UI.sheet === "quick" && e.key === "Enter" && (e.target.id === "qAmt" || e.target.id === "qNote")){
     e.preventDefault(); quickSave();
   }
+});
+
+/* ── which card to use ──────────────────────────────────────────────
+   What each card pays back is kept in the ledger, one flat record per
+   card and place, so it syncs and merges like everything else and this
+   public page names no card. A record for a place beats the card's "any"
+   rate; a rate of 0 means the card isn't taken there. Records with dates
+   come and go by themselves.                                           */
+const PERK_ROOM = 25;                       // less than this free isn't worth offering
+const perkOn = (x, day) => (!x.from || x.from <= day) && (!x.until || x.until >= day);
+function perkFor(cardId, place, day){
+  const mine = S.perks.filter(x => x.kind === "rate" && x.cardId === cardId && perkOn(x, day));
+  const at = mine.filter(x => x.place === place);
+  if(at.some(x => !x.rate)) return at.find(x => !x.rate);
+  return (at.length ? at : mine.filter(x => x.place === "any")).sort((a,b) => b.rate - a.rate)[0] || null;
+}
+/** Cards for a place: usable ones best first, then why the others are out. */
+function cardsFor(place, day){
+  const use = [], full = [], no = [], unset = [];
+  for(const c of activeCards()){
+    if(c.closed || c.currency !== "USD") continue;
+    if(!S.perks.some(x => x.kind === "rate" && x.cardId === c.id)){ unset.push(c); continue; }
+    const perk = perkFor(c.id, place, day || todayISO), s = cardState(c);
+    if(!perk) continue;                                     // a store card, somewhere else
+    if(!perk.rate) no.push(c);
+    else if(s.avail != null && s.avail < PERK_ROOM) full.push({c, perk, s});
+    else use.push({c, perk, s});
+  }
+  use.sort((a,b) => b.perk.rate - a.perk.rate || (a.perk.act === "todo") - (b.perk.act === "todo") || (a.c.apr || 0) - (b.c.apr || 0));
+  return {use, full, no, unset};
+}
+const pct = n => (Math.round(n * 100) / 100) + "%";
+const dayAfter = (isoStr, n) => { const [y,m,d] = isoStr.split("-").map(Number); return iso(new Date(y, m - 1, d + n)); };
+const listWords = a => a.map((x, i) => i ? x.charAt(0).toLowerCase() + x.slice(1) : x).join(", ");
+/** Extra cashback that has to be switched on at the bank, one entry per card and period. */
+function perksToSwitchOn(){
+  const g = new Map(), soon = dayAfter(todayISO, 31);
+  for(const x of S.perks){
+    const c = cardOf(x.cardId);
+    if(x.act !== "todo" || !c || c.archived || c.closed || (x.until && x.until < todayISO) || (x.from && x.from > soon)) continue;
+    const k = x.cardId + "|" + x.from + "|" + x.until;
+    if(!g.has(k)) g.set(k, {key:k, card:c, rate:x.rate, from:x.from, until:x.until, places:[]});
+    g.get(k).places.push(PLACE_NAME[x.place]);
+  }
+  return [...g.values()].sort((a,b) => a.from < b.from ? -1 : 1);
+}
+const perkOnRowHTML = g => '<div class="li"><span class="ic warn">' + I.bell + '</span><span class="t wrap"><b>Switch on ' + pct(g.rate) + ' for ' + esc(displayName(g.card)) + '</b><span>' +
+  esc(listWords(g.places)) + (g.from > todayISO ? ', from ' + shortDate(g.from) : '') + (g.until ? ' until ' + shortDate(g.until) : '') + '. It only counts once it\u2019s on in the bank\u2019s app.</span></span>' +
+  '<button class="go-btn" data-perkdone="' + esc(g.key) + '" aria-label="' + esc(displayName(g.card)) + ' is switched on">Done</button></div>';
+/** Cards whose changing categories run out soon with nothing after them. */
+function perksRunningOut(){
+  const last = new Map();
+  for(const x of S.perks) if(x.act && x.until && cardOf(x.cardId) && !cardOf(x.cardId).archived && x.until > (last.get(x.cardId) || {until:""}).until) last.set(x.cardId, x);
+  return [...last.values()].filter(x => x.until <= dayAfter(todayISO, 14));
+}
+
+function openWhich(){
+  UI.sheet = "which"; UI.billId = null; UI.cardId = null; UI.perk = null; UI.whichAll = false;
+  UI.whichView = S.perks.length ? "pick" : "rates";
+  if(!PLACE_NAME[UI.place]) UI.place = "groceries";
+  renderWhich();
+  $("#sheetBody").scrollTop = 0;
+  $("#scrim").classList.add("on");
+  $("#sheet").classList.add("on");
+}
+function renderWhich(){
+  const v = UI.whichView;
+  $("#sheetTitle").textContent = v === "form" ? (UI.perk.id ? "Edit " : "Add ") + (UI.perk.kind === "offer" ? "an offer" : "cashback") : v === "rates" ? "What each card pays" : "Which card to use";
+  $("#sheetBody").innerHTML = v === "form" ? perkFormHTML() : v === "rates" ? perkRatesHTML() : whichHTML();
+}
+const roomWords = f => f ? 'Its free room is needed for ' + esc(f.name) + ' ' + (f.date === todayISO ? 'today' : shortDate(f.date)) + '. ' + (f.by === todayISO ? 'Pay this back now.' : 'Pay this back by ' + shortDate(f.by) + '.') : '';
+const freeWords = s => s.avail == null ? "" : money(s.avail, "USD") + " free";
+function whichHTML(){
+  const at = UI.place, r = cardsFor(at), top = r.use[0], rest = r.use.slice(1), hint = PLACES.find(p => p[0] === at)[2];
+  const all = UI.whichAll || PLACES.findIndex(p => p[0] === at) >= PLACES_FIRST;
+  const chips = '<div class="chips" role="group" aria-label="Where you are paying">' + PLACES.slice(0, all ? 99 : PLACES_FIRST).map(p =>
+    '<button class="chip" data-place="' + p[0] + '" aria-pressed="' + (p[0] === at) + '">' + p[1] + '</button>').join("") +
+    (all ? '' : '<button class="chip" data-which="more">More places</button>') + '</div>';
+  const row = x => '<button class="li" data-opencard="' + esc(x.c.id) + '"><span class="t wrap"><b>' + esc(displayName(x.c)) + '</b><span>' + freeWords(x.s) +
+    (x.perk.note ? '. ' + esc(x.perk.note) : '') + '</span>' + (x.perk.act === "todo" ? '<span class="old">Switch it on in the bank\u2019s app first</span>' : '') + (cardFit(x.c) ? '<span class="old">' + roomWords(cardFit(x.c)) + '</span>' : '') + '</span><span class="r"><b>' + pct(x.perk.rate) + '</b></span></button>';
+  let best = '<p class="hint" style="margin-top:20px">None of your cards fits here right now.</p>';
+  if(top){
+    const wk = top.c.apr && top.s.estimate >= 1 ? Math.max(1, Math.round(top.perk.rate / (top.c.apr / 52))) : 0;
+    best = '<div style="margin-top:22px" aria-live="polite"><p class="big-l">Use</p><p class="pick-n">' + esc(displayName(top.c)) + '</p>' +
+      '<p class="pick-r">' + pct(top.perk.rate) + ' back' + (top.s.avail == null ? '' : ', ' + freeWords(top.s)) + '</p>' +
+      (top.perk.note ? '<p class="big-s">' + esc(top.perk.note) + '</p>' : '') +
+      (top.perk.act === "todo" ? '<div class="autonote fault warn">' + I.bell + '<span><b>Switch it on first</b>This rate only counts once it is switched on in the bank\u2019s app.</span></div>' : '') +
+      (cardFit(top.c) ? '<div class="autonote fault warn">' + I.alert + '<span><b>Keep room on it</b>' + roomWords(cardFit(top.c)) + '</span></div>' : '') +
+      (wk ? '<p class="big-s">You already owe on this card. At ' + top.c.apr + '% interest, the ' + pct(top.perk.rate) + ' is used up in about ' + (wk === 1 ? 'a week' : wk < 9 ? wk + ' weeks' : Math.round(wk / 4.345) + ' months') + ' if you don\u2019t pay the purchase off.</p>' : '') + '</div>';
+  }
+  const later = S.perks.filter(x => x.kind === "rate" && x.place === at && x.from > todayISO && x.from <= dayAfter(todayISO, 31) && cardOf(x.cardId) && x.rate > (top ? top.perk.rate : 0)).sort((a,b) => b.rate - a.rate)[0];
+  const outs = [later ? 'From ' + shortDate(later.from) + ', ' + esc(displayName(cardOf(later.cardId))) + ' pays ' + pct(later.rate) + ' here.' : '',
+    r.full.length ? 'Too full to use: ' + r.full.map(x => esc(displayName(x.c))).join(", ") + '.' : '',
+    r.no.length ? 'Not taken here: ' + r.no.map(c => esc(displayName(c))).join(", ") + '.' : '', hint].filter(Boolean);
+  const offers = S.perks.filter(x => x.kind === "offer" && (!x.until || x.until >= todayISO)).sort((a,b) => (a.until || "9") < (b.until || "9") ? -1 : 1);
+  const on = perksToSwitchOn(), out = perksRunningOut();
+  return '<div class="sec">' + chips + best +
+      (rest.length ? '<div class="opts" style="margin-top:16px">' + rest.slice(0, 3).map(row).join("") + (rest.length > 3 ?
+        '<details class="morefold once"><summary>Show ' + (rest.length - 3) + ' more<span class="chev" aria-hidden="true"></span></summary><div>' + rest.slice(3).map(row).join("") + '</div></details>' : '') + '</div>' : '') +
+      outs.map(x => '<p class="hint" style="margin-top:10px">' + x + '</p>').join("") + '</div>' +
+    (on.length || out.length ? '<div class="sec opts">' + on.map(perkOnRowHTML).join("") + out.map(x =>
+      '<div class="li"><span class="ic warn">' + I.clock + '</span><span class="t wrap"><b>Next categories for ' + esc(displayName(cardOf(x.cardId))) + '</b><span>The current ones end ' + shortDate(x.until) + '.</span></span>' +
+      '<button class="go-btn" data-perknext="' + esc(x.id) + '">Add</button></div>').join("") + '</div>' : '') +
+    '<div class="sec"><div class="eyebrow">Offers you saved</div>' + (offers.length ? '<div class="opts">' + offers.map(x =>
+      '<button class="li" data-perk="' + esc(x.id) + '"><span class="t wrap"><b>' + esc(x.shop) + '</b><span>' + esc(x.deal) + ' with ' + esc(displayName(cardOf(x.cardId))) + '</span></span><span class="r"><span>' + (x.until ? 'Ends ' + shortDate(x.until) : '') + '</span></span></button>').join("") + '</div>'
+      : '<p class="hint">Banks don\u2019t share these, so add the ones you switch on in their apps. They go away when they end.</p>') +
+      '<div class="acts"><button class="act" data-which="offer">' + ACT_I.spend + 'Add an offer</button><button class="act" data-which="rates">' + I.edit + 'Cashback rates</button></div></div>';
+}
+const perkDates = x => x.from && x.from > todayISO ? 'From ' + shortDate(x.from) + (x.until ? ' to ' + shortDate(x.until) : '') : x.until ? 'Until ' + shortDate(x.until) : '';
+function perkRatesHTML(){
+  const cards = activeCards().filter(c => !c.closed && c.currency === "USD"), order = PLACES.map(p => p[0]);
+  return '<div class="sec"><p class="hint">Tap one to change it. Your banks can change these, so correct any that look wrong.</p>' + cards.map(c => {
+      const mine = S.perks.filter(x => x.kind === "rate" && x.cardId === c.id && (!x.until || x.until >= todayISO))
+        .sort((a,b) => (a.place === "any") - (b.place === "any") || b.rate - a.rate || order.indexOf(a.place) - order.indexOf(b.place));
+      return '<details class="setfold"><summary><span class="eyebrow">' + esc(displayName(c)) + '</span><span class="foldsum">' + (mine.length ? 'up to ' + pct(Math.max(...mine.map(x => x.rate))) : 'nothing set') + '</span><span class="chev" aria-hidden="true"></span></summary><div class="opts">' +
+        mine.map(x => '<button class="li slim" data-perk="' + esc(x.id) + '"><span class="t wrap"><b>' + PLACE_NAME[x.place] + '</b>' + [perkDates(x), esc(x.note)].filter(Boolean).map(w => '<span>' + w + '</span>').join("") + '</span><span class="r"><b>' + (x.rate ? pct(x.rate) : 'Not taken') + '</b></span></button>').join("") +
+        '<button class="li slim linkbtn" data-perkadd="' + esc(c.id) + '">Add a rate</button></div></details>'; }).join("") + '</div>' +
+    (S.perks.length ? '<button class="ghost" data-which="pick">Back</button>' : '');
+}
+function perkFormHTML(){
+  const x = UI.perk, offer = x.kind === "offer";
+  const cards = activeCards().filter(c => !c.closed && c.currency === "USD");
+  const field = (id, label, input) => '<div class="field"><label for="' + id + '">' + label + '</label>' + input + '</div>';
+  return '<div class="fields">' +
+    field("pkCard", "Card", '<select id="pkCard">' + cards.map(c => '<option value="' + esc(c.id) + '"' + (c.id === x.cardId ? " selected" : "") + '>' + esc(displayName(c)) + '</option>').join("") + '</select>') +
+    (offer ? field("pkShop", "Shop", '<input type="text" id="pkShop" autocapitalize="words" placeholder="e.g. Corner Cafe" value="' + esc(x.shop) + '">') +
+        field("pkDeal", "What you get", '<input type="text" id="pkDeal" placeholder="e.g. 10% back, up to $5" value="' + esc(x.deal) + '">')
+      : '<div class="field"><label>Where</label><div class="chips">' + PLACES.map(p => '<button class="chip" data-pkplace="' + p[0] + '" aria-pressed="' + x.places.includes(p[0]) + '">' + p[1] + '</button>').join("") + '</div></div>' +
+        field("pkRate", "Cashback %, or 0 if it isn\u2019t taken there", '<input type="number" inputmode="decimal" step="0.1" min="0" id="pkRate" value="' + esc(x.rate) + '">')) +
+    '<div class="two">' + field("pkFrom", "Starts (optional)", '<input type="date" id="pkFrom" value="' + esc(x.from) + '">') + field("pkUntil", "Ends (optional)", '<input type="date" id="pkUntil" value="' + esc(x.until) + '">') + '</div>' +
+    (offer ? '' : field("pkNote", "Note", '<input type="text" id="pkNote" placeholder="e.g. Paid as store credit" value="' + esc(x.note) + '">') +
+      '<label class="rowtoggle"><span>Has to be switched on at the bank</span><input type="checkbox" id="pkAct"' + (x.act ? " checked" : "") + '></label>') +
+    '<button class="primary" data-which="save">Save</button>' + '<button class="ghost" style="margin:0" data-which="back">Back</button>' +
+    (x.id ? '<button class="danger" data-which="remove">Remove</button>' : '') + '</div>';
+}
+/** What is typed so far, so a tap that redraws the form loses nothing. */
+function perkRead(){
+  const x = UI.perk, v = id => { const el = $("#" + id); return el ? el.value : ""; };
+  x.cardId = v("pkCard");
+  if(x.kind === "offer"){ x.shop = v("pkShop"); x.deal = v("pkDeal"); }
+  else{ x.rate = v("pkRate"); x.note = v("pkNote"); x.act = $("#pkAct").checked ? x.act || "todo" : ""; }
+  x.from = v("pkFrom"); x.until = v("pkUntil");
+  return x;
+}
+function perkForm(x, from){
+  UI.perk = {kind:"rate", id:"", cardId:"", places:[], rate:"", shop:"", deal:"", note:"", from:"", until:"", act:"", ...x};
+  UI.perkBack = from; UI.whichView = "form"; renderWhich(); $("#sheetBody").scrollTop = 0;
+}
+function perkSave(){
+  const x = perkRead(), offer = x.kind === "offer", rate = parseFloat(x.rate);
+  if(!cardOf(x.cardId)) return toast("Pick a card");
+  if(offer && !x.shop.trim()) return toast("Which shop is it for?");
+  if(offer && !x.deal.trim()) return toast("What do you get?");
+  if(!offer && !x.places.length) return toast("Pick where it counts");
+  if(!offer && !(rate >= 0 && rate <= 100)) return toast("Enter the cashback %");
+  if(x.from && x.until && x.until < x.from) return toast("It ends before it starts");
+  const rec = place => ({cardId:x.cardId, kind:x.kind, place, rate:offer ? 0 : rate, shop:x.shop.trim().slice(0, 60), deal:x.deal.trim().slice(0, 80), note:x.note.trim().slice(0, 120), from:x.from, until:x.until, act:offer ? "" : x.act});
+  const places = offer ? [""] : x.places.slice(), old = x.id && S.perks.find(p => p.id === x.id);
+  if(old) Object.assign(old, rec(places.shift()));
+  for(const p of places) S.perks.push({id:uid(), ...rec(p)});
+  save(); perkLeave(); toast("Saved");
+}
+function perkLeave(){ UI.whichView = UI.perkBack || "pick"; UI.perk = null; renderWhich(); }
+
+$("#sheetBody").addEventListener("click", e => {
+  if(UI.sheet !== "which") return;
+  const t = e.target.closest("button"), d = t ? t.dataset : {};
+  if(d.place){ UI.place = d.place; renderWhich(); return; }
+  if(d.perk){
+    const x = S.perks.find(p => p.id === d.perk);
+    if(x) perkForm({...x, places:x.place ? [x.place] : []}, UI.whichView);
+    return;
+  }
+  if(d.perkadd){ perkForm({cardId:d.perkadd}, "rates"); return; }
+  if(d.perknext){
+    const x = S.perks.find(p => p.id === d.perknext); if(!x) return;
+    const from = dayAfter(x.until, 1), [y, m] = from.split("-").map(Number);
+    perkForm({cardId:x.cardId, rate:x.rate, note:x.note, act:"todo", from, until:iso(new Date(y, m + 2, 0))}, "pick"); return;
+  }
+  if(d.pkplace){
+    const x = perkRead(), i = x.places.indexOf(d.pkplace);
+    if(i < 0) x.places.push(d.pkplace); else x.places.splice(i, 1);
+    t.setAttribute("aria-pressed", String(i < 0)); return;
+  }
+  if(d.which === "more"){ UI.whichAll = true; renderWhich(); }
+  if(d.which === "pick" || d.which === "rates"){ UI.whichView = d.which; renderWhich(); $("#sheetBody").scrollTop = 0; }
+  if(d.which === "offer") perkForm({kind:"offer", cardId:(cardsFor(UI.place).use[0] || {c:{}}).c.id}, "pick");
+  if(d.which === "save") perkSave();
+  if(d.which === "back") perkLeave();
+  if(d.which === "remove"){ S.perks = S.perks.filter(p => p.id !== UI.perk.id); save(); perkLeave(); toast("Removed"); }
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-perkdone]"); if(!b) return;
+  const g = perksToSwitchOn().find(x => x.key === b.dataset.perkdone); if(!g) return;
+  for(const x of S.perks) if(x.act === "todo" && x.cardId + "|" + x.from + "|" + x.until === g.key) x.act = "done";
+  save(); if(UI.sheet === "which" && UI.whichView === "pick") renderWhich();
+  render(); toast("Switched on");
 });
 
 /* ── balance update: say what was missed ────────────────────────────
@@ -4911,6 +5140,7 @@ $("#main").addEventListener("click", e => {
       setTimeout(() => { const el = $("#cName"); if(el) el.focus(); }, 280);
     }
     if(a === "refreshall") openRefreshAll();
+    if(a === "which") openWhich();
     if(a === "copyai") doCopyForAI();
     if(a === "csv") doExportCSV();
     if(a === "addacct") openAccount(null);

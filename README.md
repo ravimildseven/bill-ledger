@@ -177,6 +177,24 @@ aren't counted.
 With automatic bank updates on, a bill can also hold its **name on the bank statement**. It
 ticks itself when the bank shows a payment to that name within a quarter of the usual amount.
 
+## Which card to use
+
+**Accounts → Which card to use**, or the link at the top of **Log a spend**. Tap where you
+are paying and it names the card that pays back the most, with the others below it.
+
+- A rate for a place beats the card's "Anything else" rate. A rate of 0 means the card isn't
+  taken there.
+- Closed cards, and cards with less than $25 free, are left out. If a bill needs the last
+  room on a card, it says so.
+- Rates can have dates, so quarterly categories come and go by themselves. If a rate has to
+  be switched on at the bank, it reminds you up to a month ahead until you tap **Done**.
+- If you owe on the card, it says how long the cashback lasts against the interest.
+- **Add an offer** is for the shop offers you switch on in a bank's own app. Banks don't
+  share those, so they are typed in, and they go away when they end.
+
+Rates live in your ledger, not in this page. Nothing looks them up, so check them when a
+bank writes to say something changed. Points are counted as one cent each.
+
 ## Closed cards
 
 Tick **Closed, or closing once paid off** on a card. While money is still owed it says
