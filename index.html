@@ -422,6 +422,8 @@ button{background:none; border:0; cursor:pointer; -webkit-tap-highlight-color:tr
 .owedcell b{display:block; font-size:19px; font-weight:600; letter-spacing:-.02em; margin-top:2px}
 .owedcell.owe b{color:var(--bad)}
 .owedcell.have b{color:var(--ok)}
+.owedcell small{display:block; font-size:12px; color:var(--muted); margin-top:2px}
+.mini-row .a small{display:block; font-size:11.5px; font-weight:500; color:var(--muted); text-align:right}
 
 /* collapsible month summary */
 .summaryfold{background:var(--surface); border-bottom:1px solid var(--line)}
@@ -2425,17 +2427,22 @@ function cardsHTML(){
     g.avail += s.avail; g.limit += s.limit; if(s.shaky) g.shaky++;
   }
   // owed against held, per currency — the two numbers that frame everything else
-  const owed = {}, held = {};
+  const owed = {}, held = {}, left = {};      // held: what the banks say; left: after pending
   for(const [c,st] of states) owed[c.currency] = (owed[c.currency] || 0) + st.estimate;
   for(const l of activeLoans()) owed[l.currency] = (owed[l.currency] || 0) + loanState(l).estimate;
-  for(const a2 of S.accounts) held[a2.currency] = (held[a2.currency] || 0) + accountState(a2).estimate;
+  for(const a2 of S.accounts){
+    const st = accountState(a2);
+    held[a2.currency] = (held[a2.currency] || 0) + st.confirmed;
+    left[a2.currency] = (left[a2.currency] || 0) + st.estimate;
+  }
   const owedCurs = [...new Set([...Object.keys(owed), ...Object.keys(held)])].sort();
   let out = '<div class="owedbar">' + owedCurs.map(cur =>
     '<div class="owedrow">' +
       '<div class="owedcell owe"><span>Owed</span><b class="num">' +
         money(owed[cur] || 0, cur) + '</b></div>' +
       '<div class="owedcell have"><span>In accounts</span><b class="num">' +
-        money(held[cur] || 0, cur) + '</b></div>' +
+        money(held[cur] || 0, cur) + '</b>' +
+        (Math.abs((held[cur] || 0) - (left[cur] || 0)) >= 0.005 ? '<small class="num">' + money(left[cur], cur) + ' after pending</small>' : '') + '</div>' +
     '</div>').join("") + '</div>';
 
   out += '<div class="summary">' + Object.entries(byCur).map(([cur,g]) =>
@@ -2577,8 +2584,9 @@ function planHTML(){
     out += accts.length
       ? '<div class="mini">' + accts.map(a =>
           '<div class="mini-row"><span>' + esc(a.bank ? a.bank + ' · ' : '') + esc(a.name) +
-            (accountState(a).moved ? '<i class="kindtag">live</i>' : '') + '</span>' +
-          '<span class="a num">' + money(accountState(a).estimate, cur) + '</span>' +
+            '</span>' +
+          '<span class="a num">' + money(accountState(a).confirmed, cur) +
+            (accountState(a).moved ? '<small>' + money(accountState(a).estimate, cur) + ' after pending</small>' : '') + '</span>' +
           '<button class="paydel" data-editacct="' + esc(a.id) + '" aria-label="Edit ' + esc(a.name) + '">' +
           '<svg viewBox="0 0 24 24"><path d="M4 20h16M13.5 5.5l3 3L8 17H5v-3z"/></svg></button></div>').join("") +
         '</div>' + (age != null && age > STALE_DAYS
@@ -4405,13 +4413,13 @@ function openAccount(acctId){
       (x.accountId === a.id ? " selected" : "") + '>' + esc(x.name) + '</option>').join("");
 
   $("#sheetBody").innerHTML =
-    '<div class="sec"><span class="eyebrow">Available now</span>' +
+    '<div class="sec"><span class="eyebrow">In this account</span>' +
       '<div class="paystate ' + (st.estimate < 0 ? "part" : "done") + '">' +
-        '<div class="paystate-top"><span>Balance</span>' +
-          '<b class="num">' + money(st.estimate, a.currency) + '</b></div>' +
+        '<div class="paystate-top"><span>' + (a.confirmedFrom === "simplefin" ? 'Bank balance' : 'Balance') + '</span>' +
+          '<b class="num">' + money(st.confirmed, a.currency) + '</b></div>' +
         '<div class="paystate-sub">' +
           (st.moved
-            ? money(st.confirmed, a.currency) + ' read' +
+            ? '<b class="num">' + money(st.estimate, a.currency) + ' after pending</b><br>Read' +
               (a.confirmedAt ? ' ' + shortDate(a.confirmedAt) : '') +
               (st.pending > 0 ? ' · ' + money(st.pending, a.currency) + ' pending' : '') +
               (st.pending < 0 ? ' · ' + money(-st.pending, a.currency) + ' on its way in' : '') +
