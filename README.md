@@ -11,6 +11,21 @@ per bill per month, so editing this month never overwrites last month.
 - List or tile layout for bills
 - Light and dark themes
 
+## The four pages
+
+- **Bills**: what is left to pay this month, a short **Needs you** list (only when
+  something does), then what is coming up. Paid bills fold away. The button next to
+  the month arrows filters by country or account and switches list or tiles.
+- **Accounts**: what you owe, what is in your accounts and what is free on cards.
+  Cards you update yourself come first, then the ones that update themselves, bank
+  accounts and loans.
+- **Activity**: one month or week at a time, one currency at a time. Tap a bar to
+  change the period.
+- **More**: settings, one line each: sync, backup, reminders, the iPhone shortcuts,
+  sources, hidden bills and appearance.
+
+Adding a bill, card, account or loan shows just its form and a **Save** button.
+
 ## Privacy
 
 **This repository contains no personal data, and the site never sends any.**
@@ -27,7 +42,7 @@ restoring your own backup file on your own phone.
 
 1. Open the site in Safari
 2. Share → **Add to Home Screen** — it then runs full-screen like an app
-3. Tap **More** → **Restore from a file** and pick your backup
+3. On an empty app tap **Restore from a file** (later: **More → Backup**) and pick your backup
 
 > Heads-up: a page added to the Home Screen gets its **own** storage, separate from
 > Safari's. Set it up in whichever one you plan to use, or restore the same backup
@@ -36,8 +51,9 @@ restoring your own backup file on your own phone.
 ## Logging a spend
 
 Tap the big **+** at the bottom. The keypad is already up: type the amount, and
-your last-used card is already picked — tap a different one if needed, tap what
-it was for (Groceries, Dining, Fuel…), optionally type where, and **Save**. A
+a card is already picked (cards you update yourself come first, the rest are behind
+**Another card**), tap what
+it was for (Groceries, Dining, Fuel…), optionally type where, and tap **Log**. A
 place you've used before fills in its category by itself.
 
 Opening `…/bill-ledger/#add` goes straight to that screen.
@@ -49,9 +65,9 @@ stay in **Activity** with their categories.
 ## Log from anywhere on your iPhone (Back Tap)
 
 Double-tap the back of the phone and a Shortcut asks *which card*, *how much*
-and *what for* — no need to open the app. Needs **Automatic sync** (below).
+and *what for* — no need to open the app. Needs **Sync** (below).
 
-1. On the iPhone open **More → Get the "Log Spend" shortcut** (or open
+1. On the iPhone open **More → Double-tap to log** (or open
    `Log Spend.shortcut` from this site) and tap **Add Shortcut**. When it asks,
    paste a GitHub token with **Contents: Read and write** on your data repo —
    the same kind of token sync uses.
@@ -65,7 +81,7 @@ writes into `bill-ledger.json`, then drops one small file per spend into
 foreground) it files those as spends, saves the ledger, and only then deletes
 the inbox files. Each entry's id comes from its file name, so a retry never
 counts a spend twice. An entry naming a card that doesn't exist is left in the
-inbox and flagged under **More**.
+inbox and flagged under **Needs you**.
 
 The token lives inside the shortcut on your phone. `tools/build_shortcut.py`
 regenerates the shortcut (then sign it with
@@ -75,35 +91,34 @@ regenerates the shortcut (then sign it with
 
 `Log Apple Pay.shortcut` runs from a Wallet **Transaction** automation, so every
 Apple Pay tap is logged with its card, amount and merchant — no typing. Setup is
-under **More → Log Apple Pay taps automatically**: add the shortcut (paste the
+under **More → Log Apple Pay**: add the shortcut (paste the
 token from **Copy my sync token**), then in Shortcuts create an Automation →
 Transaction → your cards → Run Immediately → Run Shortcut *Log Apple Pay* with
 *Shortcut Input* as its input.
 
 Taps land in the same `inbox/` as the Back Tap shortcut. A merchant you've used
 before gets its category automatically. If Wallet calls a card something the
-ledger doesn't recognise ("Gold Card"), the tap waits under **More → Waiting for
-a card**; pick the card once and that name is remembered (`cardAlias` in the
+ledger doesn't recognise ("Gold Card"), the tap waits under **More → Log Apple Pay**
+and is flagged on Bills; pick the card once and that name is remembered (`cardAlias` in the
 ledger file). Zero-amount taps such as transit are discarded.
 
 ## Updating a balance shows what was missed
 
-**Update balance** (on a card or account) and **Update all balances** show what
+**Update balance** (on a card or account) and **Update them all at once** show what
 the app expected next to what you type. A higher card balance than expected —
 or a lower account balance — is spending you didn't log; tick-on by default, it
 is filed as an *unlogged* spend (already settled, since the new reading includes
 it), optionally with a category. Activity tags those entries, and each card shows
 how much went unlogged over the last 90 days — a measure of how far the app
-drifts. In **Update all balances**, a card left blank keeps its current reading.
+drifts. When updating them all, a card left blank keeps its current reading.
 
-## Pending charges, and balances to check
+## Pending charges, and things to check
 
-**Bills** and **Cards** show your pending charges and what you owe with them
-included. A charge is pending when you logged it, or the bank shows it as pending,
+**Bills** and **Accounts** show your pending charges. A charge is pending when you logged it, or the bank shows it as pending,
 but the bank's last balance doesn't include it yet. The lines add up: bank balances
 + pending charges − payments on the way + estimated interest = total owed.
 
-**Balances to check** lists anything that needs a look: a card that owes money
+**To check** lists anything that needs a look: a card that owes money
 while this month's bill is marked *nothing owed*, a card that owes money with no
 bill to remind you, and any card, loan or account balance over 14 days old.
 
@@ -112,14 +127,14 @@ bill to remind you, and any card, loan or account balance over 14 days old.
 If a nightly job reads your banks, it can keep the balances current and file every
 purchase, refund, payment and money in for you. It leaves a note beside the ledger,
 `simplefin/status.json`, naming the cards, accounts and loans it looks after. The
-app then splits the Cards page in two:
+app then splits your cards in two:
 
-- **Updated for you**: nothing to type. Opening one shows its recent transactions;
-  the logging buttons are tucked under *Enter something by hand*.
-- **Update these yourself**: the cards that can't sync, longest since updated first,
+- **Update yourself**: the cards that can't sync, longest since updated first,
   each with one **Update** button.
+- **Cards**: nothing to type. Opening one shows its recent transactions; the logging
+  buttons are tucked under *Enter something by hand*.
 
-Bills the job can recognise say *ticks itself*. **Banks last synced** shows when it
+Bills the job can recognise say *ticks itself*. **Banks updated** shows when it
 last ran and what it added; tap it to see each account. If an account was missed,
 the run failed, or nothing has run for 36 hours, the line turns orange and also
 appears on Bills. With no note, every card is by hand and nothing is split.
@@ -133,7 +148,7 @@ neither its limit nor its balance counts toward utilisation. It also leaves the
 
 ## Reminders
 
-The data panel can add every bill to your calendar as a repeating event with an
+**More → Bill reminders** can add every bill to your calendar as a repeating event with an
 alert — 9am on the due date, or 1, 3 or 7 days before. Recurring bills repeat on
 their own, so you only redo this when you add or change a bill.
 
@@ -147,7 +162,7 @@ permissions, no service worker, and it rides iCloud to your other devices. Event
 carry stable UIDs, so re-adding them updates the existing entries rather than
 duplicating, provided you keep them in the same calendar.
 
-## Automatic sync (optional)
+## Sync (optional)
 
 Connect a **private** GitHub repo and the ledger saves itself back to one file on
 every change — no manual backups, and it follows you between devices. Each save is a
@@ -193,7 +208,7 @@ claude.ai artifact build blocks.
 ## Backups
 
 **More** shows an amber dot whenever there are changes you haven't backed
-up yet. Tap it and choose **Back up to Files / iCloud Drive**.
+up yet. Open it, tap **Backup** and choose **Back up to Files / iCloud Drive**.
 
 To make backups land in iCloud automatically:
 
