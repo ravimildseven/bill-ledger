@@ -2919,7 +2919,8 @@ async function ghReq(method, body, path){
   };
   if(body) headers["Content-Type"] = "application/json";
   try{
-    return await fetch(url, {method, headers, body: body ? JSON.stringify(body) : undefined});
+    // never from the browser's cache: a minute-old ledger looks like deletions
+    return await fetch(url, {method, headers, cache:"no-store", body: body ? JSON.stringify(body) : undefined});
   }catch(e){
     throw new Error(navigator.onLine === false
       ? "Offline — changes are saved here and will sync later"
@@ -3016,8 +3017,24 @@ function reconcileReadings(out, L, R, b){
   if(drop.size) out.spends = out.spends.filter(x => !drop.has(x.id));
 }
 const sameSnapshot = (a, b) => JSON.stringify(snapshotOf(a)) === JSON.stringify(snapshotOf(b));
-function loadBase(){ try{ return JSON.parse(localStorage.getItem(BASE_KEY) || "null"); }catch(e){ return null; } }
-function saveBase(d){ try{ localStorage.setItem(BASE_KEY, JSON.stringify(baseOf(d))); }catch(e){} }
+/* The base only means something next to the ledger it was taken from. Two open
+ * copies of the app share one localStorage, and an older copy that picked up
+ * the newer copy's base would read every entry it hadn't seen yet as deleted.
+ * So the two carry the same id; without a match there is no base, and the
+ * merge keeps everything. */
+let ownBase = null;
+function loadBase(){
+  const id = syncCfg().baseId;
+  if(ownBase && ownBase.id === id) return ownBase;
+  try{ const b = JSON.parse(localStorage.getItem(BASE_KEY) || "null"); return b && b.id === id ? b : null; }
+  catch(e){ return null; }
+}
+function saveBase(d){
+  ownBase = Object.assign(baseOf(d), {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8)});
+  syncCfg().baseId = ownBase.id;
+  try{ localStorage.setItem(BASE_KEY, JSON.stringify(ownBase)); }catch(e){}
+  saveLocal();
+}
 /** This device's ledger in the same sanitised shape the remote arrives in. */
 const localCanon = () => sanitize(JSON.parse(payload()));
 
