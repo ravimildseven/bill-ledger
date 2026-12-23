@@ -158,6 +158,10 @@ worth, how that moved since the end of last month, how much of it you put in, an
 it holds. They never count as money you owe, have in an account or spend. The money you
 send there does leave your account, and is filed under *Investing*.
 
+**Update now**, on the bank page, runs the same job on the spot: it saves
+`simplefin/run-now.json`, and the workflow starts when that file changes. It waits
+10 minutes after a run and stops at 12 runs in a day.
+
 The note's `login` list marks cards you keep by hand that are connected but signed out.
 
 ## Closed cards

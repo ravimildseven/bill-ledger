@@ -1654,7 +1654,7 @@ function readBankStatus(j){
   if(!j || typeof j !== "object" || !(Number(j.at) > 0)) return null;
   const txt = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
   const n = v => Math.max(0, Math.round(Number(v) || 0));
-  return {at:Number(j.at), err:txt(j.err, 200), added:n(j.added), ticked:n(j.ticked),
+  return {at:Number(j.at), runs:(Array.isArray(j.runs) ? j.runs : [j.at]).map(Number).filter(x => x > 0).slice(-40), err:txt(j.err, 200), added:n(j.added), ticked:n(j.ticked),
     bills:(Array.isArray(j.bills) ? j.bills : []).slice(0, 200).map(x => txt(x, 60)),
     items:(Array.isArray(j.items) ? j.items : []).slice(0, 60).filter(x => x && typeof x === "object").map(x =>
       ({type:txt(x.type, 8), id:txt(x.id, 60), name:txt(x.name, 60), at:Number(x.at) || 0, why:txt(x.why, 200)})),
@@ -1706,10 +1706,10 @@ function bankStatus(){
   if(!syncReady()) return null;
   try{ return readBankStatus(JSON.parse(localStorage.getItem(BANK_KEY) || "null")); }catch(e){ return null; }
 }
+const bankFile = name => { const p = syncCfg().path || ""; return p.slice(0, p.lastIndexOf("/") + 1) + "simplefin/" + name; };
 async function pullBankStatus(){
   try{
-    const p = syncCfg().path || "", i = p.lastIndexOf("/");
-    const res = await ghReq("GET", null, (i >= 0 ? p.slice(0, i + 1) : "") + "simplefin/status.json");
+    const res = await ghReq("GET", null, bankFile("status.json"));
     if(res.status === 404){ localStorage.removeItem(BANK_KEY); return; }
     if(!res.ok) return;
     const s = readBankStatus(JSON.parse(b64dec((await res.json()).content)));
@@ -1748,6 +1748,50 @@ const faultsFirst = (type, list) => {
   const rank = h => { const f = syncFault(type, h); return !f ? 2 : f.level === "bad" ? 0 : 1; };
   return [...list].sort((a,b) => rank(a) - rank(b));
 };
+/* "Update now": saving a small file beside the ledger starts the same job that
+   runs at night. The job reads nothing from the file, and keeps the same limits,
+   because SimpleFIN closes access that asks far too often.                    */
+const ASK_GAP = 10 * 6e4, ASK_MAX = 12, ASK_WAIT = 3 * 6e4;
+/** Why it can't be asked right now, or "". */
+function askHeld(){
+  const s = bankStatus(); if(!s) return "Nothing is being updated automatically yet.";
+  const now = Date.now(), wait = Math.ceil((s.at + ASK_GAP - now) / 6e4);
+  if(wait > 0) return "It ran a moment ago. You can run it again in " + wait + " minute" + (wait === 1 ? "" : "s") + ".";
+  return s.runs.filter(t => now - t < 864e5).length >= ASK_MAX ? "It has run " + ASK_MAX + " times in a day, which is plenty. It runs by itself tonight." : "";
+}
+async function askBanks(){
+  if(UI.asking || !syncReady()) return;
+  UI.asking = true;
+  const show = () => { if(UI.sheet === "data" && UI.dataSec === "bank" && $("#sheet").classList.contains("on")) openData(); };
+  const nap = ms => new Promise(r => setTimeout(r, ms));
+  show();
+  try{
+    await pullBankStatus();                          // another device, or the night, may have just run it
+    const held = askHeld(), before = (bankStatus() || {at:0}).at;
+    if(held) return void toast(held, 3600);
+    const file = bankFile("run-now.json");
+    for(let i = 0; ; i++){
+      const cur = await ghReq("GET", null, file);
+      if(!cur.ok && cur.status !== 404) throw new Error(ghErr(cur.status));
+      const body = {message:"Update the banks now", content:b64enc(JSON.stringify({at:new Date().toISOString()}) + "\n")};
+      if(cur.ok) body.sha = (await cur.json()).sha;
+      const res = await ghReq("PUT", body, file);
+      if(res.ok) break;
+      if(i || (res.status !== 409 && res.status !== 422)) throw new Error(ghErr(res.status));
+    }
+    for(const end = Date.now() + ASK_WAIT; Date.now() < end; ){
+      await nap(5000);
+      await pullBankStatus();
+      const s = bankStatus();
+      if(!s || s.at <= before) continue;
+      while(syncing) await nap(300);
+      await syncBoot();                              // brings in what the job filed
+      return void toast(s.err ? "The update failed. Your balances are unchanged." : bankSync().sub, 3600);
+    }
+    toast("No answer yet. It will show here by itself once it finishes.", 4200);
+  }catch(e){ toast(e.message, 3600); }
+  finally{ UI.asking = false; render(); show(); }
+}
 /** A bill the refresh ticks when it sees the money leave. */
 const autoBill = b => { const s = bankStatus(); return !!(s && s.bills.includes(b.id)); };
 function bankWhen(ts){
@@ -1782,7 +1826,12 @@ function bankSyncHTML(){
 /** Each account the nightly refresh looks after, and when it was last read. */
 function bankSectionHTML(){
   const b = bankSync(); if(!b) return '<div class="sec hint">Nothing is being updated automatically yet.</div>';
-  return '<div class="sec"><p class="hint" style="margin-bottom:8px">' + esc(b.title) + '. ' + esc(b.sub) + '.</p><div class="mini">' +
+  const held = askHeld();
+  return '<div class="sec"><p class="hint" style="margin-bottom:12px">' + esc(b.title) + '. ' + esc(b.sub) + '.</p>' +
+    '<button class="primary" id="askBanks"' + (UI.asking || held ? ' disabled' : '') + '>' + (UI.asking ? 'Updating\u2026' : 'Update now') + '</button>' +
+    '<p class="hint" style="margin-top:10px" aria-live="polite">' + (UI.asking ? 'This takes about a minute. You can carry on using the app.' : held ? esc(held) :
+      'SimpleFIN reads each bank about once a day, at its own time. This brings in anything it has read since the last update.') + '</p></div>' +
+    '<div class="sec"><div class="eyebrow">Last read from each bank</div><div class="mini">' +
     b.items.map(x => '<div class="mini-row"><span>' + esc(x.name) + '</span><span class="a ' + (x.fault ? 'flt-' + x.fault.level : 'soft') + '">' +
       esc(x.fault ? x.fault.label : (x.at ? bankWhen(x.at) : "up to date")) + '</span></div>').join("") + '</div>' +
     '<p class="hint" style="margin-top:12px">Purchases, payments and money in on these add themselves once the bank posts them, usually a day or two later.</p></div>';
@@ -4034,6 +4083,7 @@ function openData(sec){
     openData();
     toast(syncCfg().err ? syncCfg().err : "Sync is on", syncCfg().err ? 4000 : 2000);
   };
+  if(q("#askBanks")) q("#askBanks").onclick = askBanks;
   if(q("#syncNow")) q("#syncNow").onclick = () => runSync(false);
   if(q("#syncOff")) q("#syncOff").onclick = () => {
     if(!confirm("Turn off sync? The file already on GitHub is kept, and this device keeps its own copy.")) return;
