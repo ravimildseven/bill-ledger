@@ -107,6 +107,14 @@ but the bank's last balance doesn't include it yet. The lines add up: bank balan
 while this month's bill is marked *nothing owed*, a card that owes money with no
 bill to remind you, and any card, loan or account balance over 14 days old.
 
+## When the banks last synced
+
+If a nightly job updates your balances, it can leave a note at
+`simplefin/status.json` beside the ledger. The Cards page then shows **Banks last
+synced** with the time; tap it to see each account and the ones you update
+yourself. If an account was missed, the run failed, or nothing has run for 36
+hours, the line turns orange and also appears on Bills. No note, no line.
+
 ## Closed cards
 
 Tick **This card is closed** on a card. It keeps its balance, interest and place in

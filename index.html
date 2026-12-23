@@ -974,6 +974,19 @@ body{font-size:15px; letter-spacing:-.003em}
 .chrow{width:100%; text-align:left}
 .chrow i{font-style:normal; color:var(--ok)}
 .chsum{margin-top:8px}
+.banksync{margin:12px 16px 0; border-radius:var(--r-lg); background:var(--surface); box-shadow:var(--card-sh)}
+.banksync summary{display:flex; align-items:center; gap:10px; padding:12px 16px; list-style:none; cursor:pointer}
+.banksync summary::-webkit-details-marker{display:none}
+.banksync summary > i{flex:none; width:8px; height:8px; border-radius:99px; background:var(--ok)}
+.banksync summary > span:not(.chev){display:flex; flex-direction:column; gap:2px; min-width:0; margin-right:auto}
+.banksync summary b{font-size:14px; font-weight:650}
+.banksync summary span span{font-size:12.5px; color:var(--ink-2)}
+.banksync[open] .chev{transform:rotate(-135deg)}
+.banksync.warn summary > i{background:var(--warn)}
+.banksync.warn summary b{color:var(--warn)}
+.banksync .bankbody{padding:0 16px 14px}
+.banksync .mini-row .a{font-weight:500; color:var(--muted); text-align:right}
+.banksync .mini-row .a.bad{color:var(--warn); max-width:62%}
 .homelines{margin:4px 16px 10px; display:flex; flex-direction:column; gap:8px}
 .homeline{display:flex; flex-direction:column; gap:2px; width:100%; text-align:left; padding:12px 14px;
   border-radius:var(--r-lg); background:var(--surface); box-shadow:var(--card-sh)}
@@ -2323,7 +2336,66 @@ function chargesHTML(){
       '<div class="hint">Charges you logged, or your bank shows as pending, that its last balance does not include yet.</div></div>';
   }).join("");
 }
-/** The same two facts in one line each at the top of Bills. */
+/* ── when the banks last synced ─────────────────────────────────────
+   The nightly job leaves a small note beside the ledger saying when it
+   ran and which accounts it couldn't update. It is only read here, and
+   kept on this device so the line still shows offline.               */
+const BANK_KEY = "billLedger.bankStatus";
+const BANK_LATE = 36 * 36e5;       // nightly, plus half a day for GitHub running behind
+function readBankStatus(j){
+  if(!j || typeof j !== "object" || !(Number(j.at) > 0)) return null;
+  const txt = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
+  return {at:Number(j.at), err:txt(j.err, 200),
+    items:(Array.isArray(j.items) ? j.items : []).slice(0, 60).filter(x => x && typeof x === "object").map(x =>
+      ({type:txt(x.type, 8), id:txt(x.id, 60), name:txt(x.name, 60), at:Number(x.at) || 0, why:txt(x.why, 200)}))};
+}
+function bankStatus(){
+  if(!syncReady()) return null;
+  try{ return readBankStatus(JSON.parse(localStorage.getItem(BANK_KEY) || "null")); }catch(e){ return null; }
+}
+async function pullBankStatus(){
+  try{
+    const p = syncCfg().path || "", i = p.lastIndexOf("/");
+    const res = await ghReq("GET", null, (i >= 0 ? p.slice(0, i + 1) : "") + "simplefin/status.json");
+    if(res.status === 404){ localStorage.removeItem(BANK_KEY); return; }
+    if(!res.ok) return;
+    const s = readBankStatus(JSON.parse(b64dec((await res.json()).content)));
+    if(s) localStorage.setItem(BANK_KEY, JSON.stringify(s));
+  }catch(e){ /* the last note we have still stands, and shows its own date */ }
+}
+function bankWhen(ts){
+  const d = new Date(ts), day = iso(d), y = new Date(); y.setDate(y.getDate() - 1);
+  return (day === iso(new Date()) ? "today" : day === iso(y) ? "yesterday" : shortDate(day)) + ", " +
+    d.toLocaleTimeString("en-US", {hour:"numeric", minute:"2-digit"});
+}
+/** {title, sub, bad, items, manual}: one reading of the note, for both pages. */
+function bankSync(){
+  const s = bankStatus(); if(!s) return null;
+  const lists = {card:activeCards(), acct:S.accounts, loan:activeLoans()};
+  const label = {card:displayName, acct:acctLabel, loan:l => l.name || "Loan"};
+  const items = s.items.map(x => { const h = (lists[x.type] || []).find(r => r.id === x.id);
+    return h ? {...x, name:label[x.type](h)} : null; }).filter(Boolean)
+    .sort((a,b) => (b.why ? 1 : 0) - (a.why ? 1 : 0));
+  const missed = items.filter(x => x.why), late = Date.now() - s.at > BANK_LATE;
+  const manual = Object.keys(lists).flatMap(k => lists[k].filter(h => !s.items.some(x => x.type === k && x.id === h.id)).map(label[k]));
+  const names = missed.slice(0, 2).map(x => x.name).join(", ") + (missed.length > 2 ? " and " + (missed.length - 2) + " more" : "");
+  return {items, manual, bad:!!(late || s.err || missed.length),
+    title: late ? "Banks haven\u2019t synced since " + bankWhen(s.at) : (s.err ? "Bank sync failed " : "Banks last synced ") + bankWhen(s.at),
+    sub: s.err || (missed.length ? "Not updated: " + names
+       : late ? "The nightly update hasn\u2019t run, so balances may be out of date"
+       : items.length + " account" + (items.length === 1 ? "" : "s") + " up to date")};
+}
+function bankSyncHTML(){
+  const b = bankSync(); if(!b) return "";
+  return '<details class="banksync' + (b.bad ? ' warn' : '') + '"><summary><i></i><span><b>' + esc(b.title) + '</b><span>' + esc(b.sub) +
+      '</span></span><span class="chev" aria-hidden="true"></span></summary><div class="bankbody"><div class="mini">' +
+    b.items.map(x => '<div class="mini-row"><span>' + esc(x.name) + '</span><span class="a' + (x.why ? ' bad' : '') + '">' +
+      esc(x.why || (x.at ? bankWhen(x.at) : "up to date")) + '</span></div>').join("") + '</div>' +
+    (b.manual.length ? '<div class="hint" style="margin-top:8px">You update these yourself: ' + esc(b.manual.join(", ")) + '.</div>' : '') +
+    '</div></details>';
+}
+
+/** The same facts in one line each at the top of Bills. */
 function homeNudgeHTML(){
   const row = (warn, a, b) => '<button class="homeline' + (warn ? ' warn' : '') + '" data-act="tocards"><b>' + a + '</b><span>' + b + '</span></button>';
   let out = chargeCurs().map(cur => { const g = chargeTotals(cur);
@@ -2331,6 +2403,8 @@ function homeNudgeHTML(){
   const w = balanceWarnings();
   if(w.length) out += row(true, w.length + ' balance' + (w.length === 1 ? '' : 's') + ' to check',
     esc(w[0].name) + ': ' + esc(w[0].why[0]));
+  const b = bankSync();
+  if(b && b.bad) out += row(true, esc(b.title), esc(b.sub));
   return out ? '<div class="homelines">' + out + '</div>' : "";
 }
 
@@ -2374,7 +2448,7 @@ function cardsHTML(){
         (g.shaky ? ' &middot; ' + g.shaky + ' figure' + (g.shaky===1?'':'s') + ' not current' : '') +
       '</div></div>').join("") + '</div>';
 
-  out += warningsHTML() + chargesHTML();
+  out += bankSyncHTML() + warningsHTML() + chargesHTML();
 
   const tiles = S.cardView !== "list";
   out += '<div class="controls" style="padding-left:16px">' +
@@ -3112,7 +3186,7 @@ async function syncBoot(){
          JSON.stringify(d.quick || null) !== JSON.stringify(quickInfo())) await syncPush();
     }
     syncCfg().err = null;
-    await pullInbox();
+    await Promise.all([pullInbox(), pullBankStatus()]);
   }catch(e){ syncCfg().err = e.message; }
   syncing = false;
   saveLocal(); render();
