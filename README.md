@@ -30,7 +30,8 @@ Adding a bill, card, account or loan shows just its form and a **Save** button.
 
 **This repository contains no personal data, and the site never sends any.**
 
-There is no server, no analytics, and no network request of any kind. Everything
+There is no server and no analytics. The app only contacts its own site, to check for
+a newer version, and GitHub if *you* turn on sync. Everything
 lives in your own browser's `localStorage`, and the only way data leaves the device
 is when *you* tap **Back up**, which writes a JSON file you choose the location for.
 
@@ -219,6 +220,12 @@ To make backups land in iCloud automatically:
 
 Every backup then writes to iCloud Drive → Downloads and syncs to your other
 devices. Restoring is the same picker in reverse.
+
+## Updates
+
+Each time it opens, the app asks its own site whether the page has changed and, if
+so, reloads into the new one (never while a sheet is open or a save is running).
+**More** shows the version at the bottom.
 
 ## Local development
 

@@ -1880,7 +1880,8 @@ function moreHTML(){
       li(I.copy, 'data-more="ai"', "Copy for an AI chat")]) +
     '<section class="block"><div class="block-h"><h2>Appearance</h2></div><div class="seg" style="background:var(--line-soft)">' +
       [["auto","Automatic"],["light","Light"],["dark","Dark"]].map(([v,l]) => '<button data-settheme="' + v + '" aria-pressed="' + (theme === v) + '">' + l + '</button>').join("") + '</div></section>' +
-    '<section class="block"><div class="panel">' + li(I.trash, 'data-more="reset"', "Erase everything", "", " danger-t") + '</div></section>';
+    '<section class="block"><div class="panel">' + li(I.trash, 'data-more="reset"', "Erase everything", "", " danger-t") + '</div></section>' +
+    '<p class="hint" style="padding:18px var(--pad) 0;text-align:center">App version: ' + bankWhen(new Date(document.lastModified)) + '. It updates itself when you open it.</p>';
 }
 function render(){
   const live = isLiveMonth(), bills = UI.view === "ledger";
@@ -4814,8 +4815,34 @@ if(window.visualViewport){
   };
   vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit();
 }
+/* ── staying current ────────────────────────────────────────────────
+   The phone may keep an old copy of this page for a while. Each time the
+   app is opened, ask the site whether its copy differs, and if so switch
+   to it: nothing is lost, everything is already saved on the phone.      */
+const FRESH_KEY = "billLedger.freshened";
+async function freshen(){
+  if(!/^https?:$/.test(location.protocol) || UI.freshAt > Date.now() - 15000) return;
+  UI.freshAt = Date.now();
+  try{
+    const res = await fetch(location.href.split("#")[0], {cache:"no-cache"});
+    if(!res.ok) return;
+    const page = await res.text();
+    if(!page.includes("<title>Bill Ledger</title>") || !page.trimEnd().endsWith("</html>")) return;   // a login page or half a file
+    const own = [...document.querySelectorAll("style"), [...document.scripts].pop()].map(x => x.textContent);
+    if(own.every(x => page.includes(x))) return;                                                      // already current
+    const tag = page.length + "|" + (res.headers.get("etag") || "");
+    if(sessionStorage.getItem(FRESH_KEY) === tag) return;                                             // tried this one already
+    (function swap(){
+      // never in the middle of typing or saving
+      if(syncing || $("#sheet").classList.contains("on") || document.visibilityState !== "visible") return void setTimeout(swap, 1500);
+      sessionStorage.setItem(FRESH_KEY, tag);
+      location.reload();
+    })();
+  }catch(e){}                                                                                         // offline: carry on with this copy
+}
 /* coming back to the app picks up anything logged from the shortcut */
 document.addEventListener("visibilitychange", () => {
+  if(document.visibilityState === "visible") freshen();
   if(document.visibilityState !== "visible" || $("#sheet").classList.contains("on")) return;
   if(Date.now() - (UI.lastBoot || 0) < 15000) return;
   syncBoot();
@@ -4825,6 +4852,7 @@ applyTheme();
 saveLocal();   // persist the starter list on first open
 render();
 syncBoot();    // no-op unless GitHub sync is switched on
+freshen();
 // …/bill-ledger/#add opens straight into Log a spend
 if(/^#(add|log|spend)$/i.test(location.hash) || /[?&](add|log)\b/i.test(location.search)){
   try{ history.replaceState(null, "", location.pathname); }catch(e){}
