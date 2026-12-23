@@ -1261,12 +1261,13 @@ function todoHTML(){
   const stuck = (UI.inboxStuck || []).length;
   if(stuck) out += li("warn", I.tap, 'data-more="tap"', stuck + (stuck === 1 ? ' entry needs a card' : ' entries need a card'), "Say which card it was, once");
   const own = byHand(), old = own.filter(c => inUse(c) && cardState(c).shaky);
-  if(old.length) out += li("info", I.edit, old.length === 1 ? 'data-balcard="' + esc(old[0].id) + '"' : 'data-act="refreshall"',
-    old.length === 1 ? 'Update ' + esc(displayName(old[0])) : 'Update ' + old.length + ' card balances', old.length === 1 ? "Type the balance its app shows" : esc(old.map(displayName).join(", ")));
-  const ids = new Set(own.map(c => c.id)), rest = balanceWarnings().filter(w => !ids.has(w.id));
-  const attr = {card:"data-card", loan:"data-editloan", acct:"data-editacct"};
-  out += rest.slice(0, 2).map(w => li("warn", I.alert, attr[w.kind] + '="' + esc(w.id) + '"', 'Check ' + esc(w.name),
-    money(w.amt, w.cur) + (w.owes === false ? ' in it. ' : ' owed. ') + esc(w.why[0].charAt(0).toUpperCase() + w.why[0].slice(1)))).join("");
+  if(old.length && !isPutAway("update")) out += '<div class="li"><span class="ic info">' + I.edit + '</span>' +
+    '<button class="t wrap" style="text-align:left" ' + (old.length === 1 ? 'data-balcard="' + esc(old[0].id) + '"' : 'data-act="refreshall"') + '><b>' +
+      (old.length === 1 ? 'Update ' + esc(displayName(old[0])) : 'Update ' + old.length + ' card balances') + '</b><span>' +
+      (old.length === 1 ? "Type the balance its app shows" : esc(old.map(displayName).join(", "))) + '</span></button>' +
+    '<button class="go-btn" data-later="update" aria-label="Remind me about card balances next week">Later</button></div>';
+  const rest = openWarnings();
+  out += rest.slice(0, 2).map(warnRowHTML).join("");
   if(rest.length > 2) out += li("warn", I.alert, 'data-act="tocards"', 'Check ' + (rest.length - 2) + ' more', "See them under Accounts");
   const b = bankSync();
   if(b && b.bad) out += li("warn", I.bank, 'data-more="bank"', esc(b.title), esc(b.sub));
@@ -1525,15 +1526,40 @@ function balanceWarnings(){
   }
   return out.sort((a,b) => a.rank - b.rank || b.age - a.age);
 }
+/* A reminder you have read can be put away. Kept on this phone only, and per
+   reason, so something new about the same card still shows up.            */
+const READ_KEY = "billLedger.read", READ_DAYS = 30, LATER_DAYS = 7;
+function readMarks(){
+  try{ const o = JSON.parse(localStorage.getItem(READ_KEY)); return o && typeof o === "object" ? o : {}; }catch(e){ return {}; }
+}
+const isPutAway = key => readMarks()[key] > Date.now();
+function putAway(keys, days){
+  const o = readMarks(), t = Date.now();
+  for(const k in o) if(!(o[k] > t)) delete o[k];
+  keys.forEach(k => { o[k] = t + days * 864e5; });
+  try{ localStorage.setItem(READ_KEY, JSON.stringify(o)); }catch(e){}
+}
+/** One key per reason. An ageing balance keeps one key however old it gets. */
+const warnKeys = w => w.why.map(x => w.id + "|" + x.replace(/\d+ days/, "days"));
+/** What is worth checking on the cards, accounts and loans that sync, less what you have read. */
+function openWarnings(){
+  const own = new Set(byHand().map(c => c.id));
+  return balanceWarnings().filter(w => !own.has(w.id))
+    .map(w => ({...w, why:w.why.filter((x, i) => !isPutAway(warnKeys(w)[i]))})).filter(w => w.why.length);
+}
+function warnRowHTML(w){
+  const attr = {card:"data-card", loan:"data-editloan", acct:"data-editacct"}[w.kind];
+  const due = w.kind === "card" && cardDates(cardOf(w.id)).due;
+  return '<div class="li"><span class="ic warn">' + I.alert + '</span>' +
+    '<button class="t wrap" style="text-align:left" ' + attr + '="' + esc(w.id) + '"><b>Check ' + esc(w.name) + '</b><span>' +
+      money(w.amt, w.cur) + (w.owes === false ? ' in it. ' : ' owed. ') + esc(w.why.map((x, i) => i ? x : x.charAt(0).toUpperCase() + x.slice(1)).join(", ")) + '.' +
+      (due ? ' Next due ' + MON3[due.getMonth()] + ' ' + due.getDate() + '.' : '') + '</span></button>' +
+    '<button class="go-btn" data-read="' + esc(warnKeys(w).join("\n")) + '" aria-label="Clear the reminder about ' + esc(w.name) + '">OK</button></div>';
+}
 const WARN_SHOWN = 3;
 function warningsHTML(){
-  const own = new Set(byHand().map(c => c.id));
-  const list = balanceWarnings().filter(w => !own.has(w.id));
+  const list = openWarnings(), row = warnRowHTML;
   if(!list.length) return "";
-  const attr = {card:"data-card", loan:"data-editloan", acct:"data-editacct"};
-  const row = w => '<button class="li" ' + attr[w.kind] + '="' + esc(w.id) + '"><span class="ic warn">' + I.alert + '</span>' +
-    '<span class="t wrap"><b>' + esc(w.name) + '</b><span>' + esc(w.why.map((x, i) => i ? x : x.charAt(0).toUpperCase() + x.slice(1)).join(", ")) + '</span></span>' +
-    '<span class="r"><b>' + money(w.amt, w.cur) + '</b></span></button>';
   const rest = list.slice(WARN_SHOWN);
   return '<section class="block"><div class="block-h"><h2>To check</h2></div><div class="panel">' +
     list.slice(0, WARN_SHOWN).map(row).join("") +
@@ -4743,6 +4769,13 @@ $("#sheetBody").addEventListener("click", e => {
   if(UI.sheet === "card") renderCardSheet();
   else if(UI.sheet === "account") openAccount(UI.acctId);
   render();
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-read],[data-later]");
+  if(!b) return;
+  const read = b.dataset.read;
+  putAway(read ? read.split("\n") : [b.dataset.later], read ? READ_DAYS : LATER_DAYS);
+  render(); toast(read ? "Cleared" : "I\u2019ll ask again in a week");
 });
 document.addEventListener("click", e => {
   const btn = e.target.closest("[data-confirmpay]");

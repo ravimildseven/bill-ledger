@@ -121,6 +121,9 @@ but the bank's last balance doesn't include it yet. The lines add up: bank balan
 **To check** lists anything that needs a look: a card that owes money
 while this month's bill is marked *nothing owed*, a card that owes money with no
 bill to remind you, and any card, loan or account balance over 14 days old.
+Tap **OK** on one you have read and it goes away for 30 days, on that device; a new
+reason about the same card still shows. **Later** on *Update card balances* hides
+that one for a week.
 
 ## Cards that update themselves
 
