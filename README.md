@@ -157,7 +157,8 @@ The note's `login` list marks cards you keep by hand that are connected but sign
 
 ## Closed cards
 
-Tick **This card is closed** on a card. It keeps its balance, interest and place in
+Tick **Closed, or closing once paid off** on a card. While money is still owed it says
+*Closing once it’s paid off*, then *Closed*. It keeps its balance, interest and place in
 the payoff order, but its limit no longer counts toward available credit, and
 neither its limit nor its balance counts toward utilisation. It also leaves the
 **+** list and the shortcut's card list.

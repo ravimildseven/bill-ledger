@@ -1592,12 +1592,14 @@ function byHandHTML(){
     '<p class="block-p">These can\u2019t sync. Payments to them still come off by themselves.</p><div class="panel">' +
     list.map(c => { const s = cardState(c), old = s.age == null || s.age > STALE_DAYS, w = why.get(c.id) || [], f = syncFault("card", c);
       return '<div class="li' + faultClass(f) + '">' + ringHTML(s) + '<button class="t" style="text-align:left" data-card="' + esc(c.id) + '"><b>' + esc(displayName(c)) + '</b>' +
-        faultLine(f) + '<span>' + money(s.estimate, c.currency) + ' owed</span>' +
+        faultLine(f) + '<span>' + money(s.estimate, c.currency) + ' owed</span>' + (c.closed ? '<span>' + closedWord(s) + '</span>' : '') +
         '<span class="' + (old ? 'old' : '') + '">' + (c.confirmedAt ? 'Updated ' + (s.age === 0 ? 'today' : s.age === 1 ? 'yesterday' : s.age + ' days ago') : 'Never updated') + '</span>' +
         (w.length ? '<span class="old">' + esc(w[0].charAt(0).toUpperCase() + w[0].slice(1)) + '</span>' : '') + '</button>' +
         '<button class="go-btn" data-balcard="' + esc(c.id) + '" aria-label="Update ' + esc(displayName(c)) + '">Update</button></div>'; }).join("") +
     (list.length > 1 ? '<button class="li slim" data-act="refreshall" style="justify-content:center;color:var(--accent);font-weight:600">Update them all at once</button>' : '') + '</div></section>';
 }
+/** A card you're done with: still being paid off, or gone. */
+const closedWord = s => s.estimate >= 0.5 ? "Closing once it\u2019s paid off" : "Closed";
 /** How full a card is, as a ring. */
 function ringHTML(s){
   const pct = s.util == null ? null : Math.round(s.util * 100);
@@ -1782,7 +1784,7 @@ function cardsHTML(){
   const row = c => {
     const s = cardState(c), cur = c.currency, over = s.avail != null && s.avail < 0;
     const dts = cardDates(c), cmm = cardMonth(c);
-    const when = c.closed ? "Closed" : cmm && cmm.state === "pending" ? "Confirm the payment"
+    const when = c.closed ? closedWord(s) : cmm && cmm.state === "pending" ? "Confirm the payment"
       : cmm && cmm.state === "scheduled" ? "Paying " + shortDate(cmm.progress.nextDate)
       : cmm && cmm.state === "paid" ? "Paid this month" : cmm && cmm.state === "skipped" ? "Nothing owed this month"
       : dts.dueIn == null ? "No due day set" : "Due " + MON3[dts.due.getMonth()] + " " + dts.due.getDate();
@@ -3254,7 +3256,7 @@ function renderCardSheet(){
     '<div class="sec"><p class="big-l">You owe</p><p class="big-n">' + money(s.estimate, c.currency) + '</p>' +
       (s.limit && !c.closed ? '<div class="meter" style="margin-top:12px"><i style="width:' + Math.min(100, (s.util || 0) * 100).toFixed(1) + '%' +
         (s.level === "maxed" ? ';background:var(--bad)' : s.level === "tight" ? ';background:var(--warn)' : '') + '"></i></div>' : '') +
-      '<p class="big-s">' + (c.closed ? 'Closed. Its limit is left out of your totals.'
+      '<p class="big-s">' + (c.closed ? closedWord(s) + '. Its limit is left out of your totals.'
         : !s.limit ? 'Add its limit under Card settings to see what is free.'
         : s.avail < 0 ? money(-s.avail, c.currency) + ' over the ' + money(s.limit, c.currency) + ' limit.'
         : money(s.avail, c.currency) + ' free of ' + money(s.limit, c.currency) + ', ' + Math.round((s.util || 0) * 100) + '% used.') +
@@ -3344,7 +3346,7 @@ function renderCardSheet(){
       '<div class="hint">Link it and payments you record in the ledger come off this balance automatically.</div>' +
       '<label class="rowtoggle"><span>Show in monthly bills</span>' +
         '<input type="checkbox" id="cInList"' + (cm ? ' checked' : '') + '></label>' +
-      '<label class="rowtoggle"><span>This card is closed</span>' +
+      '<label class="rowtoggle"><span>Closed, or closing once paid off</span>' +
         '<input type="checkbox" id="cClosed"' + (c.closed ? ' checked' : '') + '></label>' +
       '<div class="hint">A closed card keeps its balance, but its limit stops counting.</div>' +
       '<div><button class="ghost" id="cardArch">' + (c.archived ? "Show this card again" : "Hide this card") + '</button>' +
