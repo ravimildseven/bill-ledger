@@ -134,6 +134,7 @@ details[open] > summary .chev{transform:rotate(-135deg); margin-top:4px}
 .li .t span{display:block; font-size:13.5px; color:var(--muted); margin-top:1px}
 .li .t span.old,.old{color:var(--warn); font-style:normal}
 .li .t span.good{color:var(--ok)}
+.block-n{margin:-4px 0 10px; font-size:14px; color:var(--muted)}
 .li .t span.late{color:var(--bad)}
 .li .r{flex:none; text-align:right; font-variant-numeric:tabular-nums}
 .li .r b{display:block; font-size:16px; font-weight:620; letter-spacing:-.015em}
@@ -1289,6 +1290,7 @@ function ledgerHTML(){
   const body = l => S.viewMode === "tiles" ? tilesHTML(l) : '<div class="panel">' + l.map(b => rowHTML(b, pk)).join("") + '</div>';
   if(late.length) out += '<section class="block"><div class="block-h bad"><h2>Overdue</h2></div>' + body(late) + '</section>';
   if(next.length) out += '<section class="block"><div class="block-h"><h2>Coming up</h2></div>' + body(next) + '</section>';
+  out += suggestHTML();
   if(settled.length){
     const skipN = settled.filter(b => stateOf(b, UI.y, UI.m) === "skipped").length;
     out += '<details class="fold solo"' + (S.paidOpen ? ' open' : '') + ' data-fold="settled"><summary><span class="eyebrow">Paid</span>' +
@@ -1296,6 +1298,25 @@ function ledgerHTML(){
       '<span class="chev" aria-hidden="true"></span></summary>' + body(settled) + '</details>';
   }
   return out + ADD_BILL_BTN;
+}
+/** What the plan suggests for cards, beside the bills and never part of them:
+ *  nothing here is counted, ticked or written to a bill. */
+function suggestHTML(){
+  if(filterOn() && (UI.src !== "all" || UI.cur === "INR")) return "";
+  const p = payPlan(), pk = periodKey(UI.y, UI.m); if(!p) return "";
+  let gs = p.groups.filter(g => g.on.slice(0, 7) === pk);
+  if(!gs.length && isLiveMonth()) gs = p.groups.slice(0, 1);
+  if(!gs.length) return "";
+  const mine = r => !r.bill ? "" : Math.abs(r.bill.amount - r.amount) < 0.5 ? "Same as your bill" : r.bill.amount ? "Your bill says " + whole(r.bill.amount) : "";
+  return '<section class="block"><div class="block-h"><h2>Suggested for cards</h2></div>' +
+    '<p class="block-n">Only a guide. It isn\u2019t counted above, and your bills stay as you set them.</p><div class="panel">' +
+    gs.map(g => { const k = "sug-" + g.on;
+      return '<details class="fold" data-fold="' + k + '"' + (UI.sug && UI.sug[k] ? " open" : "") + '><summary><span class="eyebrow">' + payWhen(g.on) + '</span>' +
+        '<span class="foldsum">' + whole(Math.round(g.total)) + '</span><span class="chev" aria-hidden="true"></span></summary><div class="panel">' +
+        g.rows.map(r => '<button class="li" data-act="pay" data-card0="' + esc(r.c.id) + '"><span class="t wrap"><b>' + esc(displayName(r.c)) + '</b><span>' +
+          (r.early ? "Nothing due until about " + shortDate(r.due) : "Minimum " + (r.exact ? "" : "about ") + whole(r.min) + ", due " + (r.dueSure ? "" : "about ") + shortDate(r.due)) + '</span>' +
+          (r.via ? '<span>Move it from ' + esc(displayName(r.via)) + '</span>' : "") + (mine(r) ? '<span>' + mine(r) + '</span>' : "") +
+          '</span><span class="r"><b>' + whole(r.amount) + '</b></span></button>').join("") + '</div></details>'; }).join("") + '</div></section>';
 }
 const ADD_BILL_BTN = '<button class="addbill" data-act="add">' +
   '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New bill</button>';
@@ -4748,22 +4769,8 @@ function otherBills(from, before, rows){
   }
   return n;
 }
-const planFits = p => p.rows.every(r => !r.bill || (Math.abs(r.bill.amount - r.amount) < 0.005 && (r.on === todayISO || r.bill.dueDay === +r.on.slice(8))));
-/** Puts the plan's amounts and days on the cards' bills. Months already paid stay paid. */
-function planToBills(p){
-  const was = [];
-  for(const r of p.rows) if(r.bill){
-    const b = r.bill; was.push([b.id, b.amount, b.dueDay]);
-    for(const pk of new Set(S.payments.filter(x => x.billId === b.id).map(x => x.period))){
-      const pr = progressOf(b, pk); if(!pr.done || pr.closed) continue;
-      const last = paysFor(b.id, pk).filter(x => !isScheduled(x)).pop(); if(last){ last.final = true; last.updatedAt = new Date().toISOString(); }
-    }
-    b.amount = r.amount; if(r.on !== todayISO) b.dueDay = +r.on.slice(8);
-  }
-  return was;
-}
-function openPay(){
-  UI.sheet = "pay"; UI.billId = null; UI.cardId = null; UI.payCard = null; UI.planWas = null;
+function openPay(card){
+  UI.sheet = "pay"; UI.billId = null; UI.cardId = null; UI.payCard = card || null;
   renderPay(); $("#sheetBody").scrollTop = 0; $("#scrim").classList.add("on"); $("#sheet").classList.add("on");
 }
 function renderPay(){
@@ -4778,15 +4785,14 @@ function payHTML(){
   const row = r => '<button class="li" data-paycard="' + esc(r.c.id) + '"><span class="t wrap"><b>' + esc(displayName(r.c)) + '</b><span>' + (r.early ? 'Nothing due until about ' + shortDate(r.due) : 'Minimum ' + (r.exact ? '' : 'about ') + whole(r.min) + ', due ' + (r.dueSure ? '' : 'about ') + shortDate(r.due)) + '</span>' +
     (r.via ? '<span>Move it from ' + esc(displayName(r.via)) + '</span>' : r.why ? '<span class="good">' + esc(r.why) + '</span>' : '') +
     (r.short ? '<span class="old">' + esc(displayName(r.via)) + ' has too little room, so pay this one directly</span>' : '') + '</span><span class="r"><b>' + whole(r.amount) + '</b></span></button>';
-  const low = p.budget < p.mins - 0.5, fits = planFits(p);
+  const low = p.budget < p.mins - 0.5;
   return p.groups.map(g => '<div class="sec"><p class="big-l">' + payWhen(g.on) + '</p><p class="pick-n num">' + whole(g.total) + '</p>' +
       (g.other >= 1 ? '<p class="big-s">Your other bills up to ' + shortDate(g.until) + ' come to ' + whole(g.other) + ', so you need ' + whole(g.total + g.other) + ' in all.</p>' : '') +
       '<div class="opts" style="margin-top:12px">' + g.rows.map(row).join("") + '</div></div>').join("") +
     '<div class="sec"><p class="hint">You have ' + money(cashFor("USD"), "USD") + ' in your accounts now, after pending. Your cards cost about ' + whole(Math.round(p.interest)) + ' a month in interest.</p>' +
       '<div class="field" style="margin-top:14px"><label for="payBudget">For cards each month</label><input type="number" inputmode="decimal" step="1" id="payBudget" value="' + Math.round(p.budget) + '"></div>' +
       '<p class="' + (low ? 'hint old' : 'hint') + '" style="margin-top:8px">' + (low ? 'The minimums alone come to about ' + whole(p.mins) + '.' : 'The minimums take about ' + whole(p.mins) + '. The rest goes where it saves the most.') + '</p>' +
-      (UI.planWas ? '<p class="hint" style="margin-top:14px" aria-live="polite">Your bills now show these amounts.</p><button class="ghost" data-pay="undo">Undo</button>'
-        : fits ? '<p class="hint" style="margin-top:14px">Your bills already show these amounts.</p>' : '<button class="primary" data-pay="apply" style="margin-top:14px">Put these amounts in my bills</button>') +
+      '<p class="hint" style="margin-top:14px">These are only suggestions. The amounts and days in your bills stay as you set them.</p>' +
       '<p class="hint" style="margin-top:14px">Banks don\u2019t share the minimum or due date, so they\u2019re worked out from each statement and the bank\u2019s own rule. Tap a card to type what its statement says.</p></div>';
 }
 function payCardHTML(c){
@@ -4800,7 +4806,7 @@ function payCardHTML(c){
 }
 $("#sheetBody").addEventListener("change", e => {
   if(UI.sheet !== "pay" || e.target.id !== "payBudget") return;
-  const v = parseFloat(e.target.value); S.cardBudget = v > 0 ? Math.min(1e6, v) : 0; UI.planWas = null; save(); render(); renderPay();
+  const v = parseFloat(e.target.value); S.cardBudget = v > 0 ? Math.min(1e6, v) : 0; save(); render(); renderPay();
 });
 $("#sheetBody").addEventListener("click", e => {
   if(UI.sheet !== "pay") return;
@@ -4812,10 +4818,8 @@ $("#sheetBody").addEventListener("click", e => {
     if(!(v >= 0)) return toast("Enter the minimum payment");
     c.dueDay = +$("#payDue").value || 0;
     if(String(v) !== el.dataset.was){ c.minPayment = v; c.minFor = r.at || todayISO; }
-    UI.payCard = null; UI.planWas = null; save(); render(); renderPay(); toast("Saved");
+    UI.payCard = null; save(); render(); renderPay(); toast("Saved");
   }
-  if(d.pay === "apply"){ const p = payPlan(); if(!p) return; S.cardBudget = p.budget; UI.planWas = planToBills(p); save(); render(); renderPay(); toast("Your bills are updated"); }
-  if(d.pay === "undo" && UI.planWas){ for(const [id, amount, dueDay] of UI.planWas){ const b = billOf(id); if(b){ b.amount = amount; b.dueDay = dueDay; } } UI.planWas = null; save(); render(); renderPay(); toast("Put back"); }
 });
 
 function openWhich(){
@@ -5271,6 +5275,7 @@ $("#main").addEventListener("toggle", e => {
   const d = e.target.closest && e.target.closest("[data-fold]");
   if(d){
     const f = d.dataset.fold;
+    if(f.startsWith("sug-")){ (UI.sug = UI.sug || {})[f] = d.open; return; }
     if(f === "cardset"){ S.cardSetOpen = d.open; saveLocal(); return; }
     S[f === "charges" ? "chargesOpen" : f.startsWith("plan") ? "payOpen" : "paidOpen"] = d.open;
     saveLocal();
@@ -5311,7 +5316,7 @@ $("#main").addEventListener("click", e => {
     }
     if(a === "refreshall") openRefreshAll();
     if(a === "which") openWhich();
-    if(a === "pay") openPay();
+    if(a === "pay") openPay(act.dataset.card0);
     if(a === "copyai") doCopyForAI();
     if(a === "csv") doExportCSV();
     if(a === "addacct") openAccount(null);

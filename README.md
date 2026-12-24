@@ -190,8 +190,8 @@ the last one still in time.
 - **For cards each month** is what you can spend on all of them. Every minimum comes first. The
   rest goes to a card you are closing, then to the highest interest really being charged.
 - A card that is paid by transfer from another card needs room there, so that one is paid first.
-- **Put these amounts in my bills** updates the card bills, with an undo. Nothing is ever paid
-  by the app.
+- **Bills** shows the same suggestions in a section of their own. They aren't counted in what is
+  left to pay, and nothing here changes a bill or pays anything.
 
 ## Which card to use
 
