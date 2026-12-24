@@ -177,6 +177,22 @@ aren't counted.
 With automatic bank updates on, a bill can also hold its **name on the bank statement**. It
 ticks itself when the bank shows a payment to that name within a quarter of the usual amount.
 
+## What to pay
+
+**Accounts → What to pay** lists every card's next payment, on the 1st or the 15th, whichever is
+the last one still in time.
+
+- Banks don't share the minimum payment or the due date. The nightly job records each statement's
+  day, balance and interest, and the minimum is worked out from those with the bank's own rule.
+  It is rounded up and marked "about". Tap a card to type what its statement says.
+- A due date falls on the same day every month, so it only has to be entered once. Until then
+  the app uses the earliest day it can be.
+- **For cards each month** is what you can spend on all of them. Every minimum comes first. The
+  rest goes to a card you are closing, then to the highest interest really being charged.
+- A card that is paid by transfer from another card needs room there, so that one is paid first.
+- **Put these amounts in my bills** updates the card bills, with an undo. Nothing is ever paid
+  by the app.
+
 ## Which card to use
 
 **Accounts → Which card to use**, or the link at the top of **Log a spend**. Tap where you

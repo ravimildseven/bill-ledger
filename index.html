@@ -133,6 +133,7 @@ details[open] > summary .chev{transform:rotate(-135deg); margin-top:4px}
 .li .t b{display:block; font-size:16px; font-weight:570; letter-spacing:-.01em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .li .t span{display:block; font-size:13.5px; color:var(--muted); margin-top:1px}
 .li .t span.old,.old{color:var(--warn); font-style:normal}
+.li .t span.good{color:var(--ok)}
 .li .t span.late{color:var(--bad)}
 .li .r{flex:none; text-align:right; font-variant-numeric:tabular-nums}
 .li .r b{display:block; font-size:16px; font-weight:620; letter-spacing:-.015em}
@@ -781,8 +782,9 @@ function markConfirmed(holder, balance){
  *  days — it ignores grace periods and cash-advance rates, so it is only
  *  ever shown as an estimate. */
 function accrued(card, days){
-  if(!card.apr || days <= 0) return 0;
-  return (card.balance || 0) * (card.apr / 100 / 365) * days;
+  const rate = realRate(card);
+  if(!rate || days <= 0) return 0;
+  return (card.balance || 0) * (rate / 100 / 365) * days;
 }
 
 /** A balance older than this is called out everywhere, by one rule. */
@@ -941,6 +943,13 @@ function cardGroups(){
    as untrusted: every field is coerced to its expected type and shape
    before it can reach the DOM. Escaping on output is the second layer;
    this is the first.                                                   */
+/** What a card's statement said and its bank's minimum-payment rule, kept only where known. */
+const sTerms = c => { const o = {}, n = (k, hi) => { if(c[k] !== undefined && c[k] !== null && c[k] !== "" && Number(c[k]) >= 0) o[k] = Math.min(hi, sNum(c[k], 0)); };
+  for(const k of ["stmtAt","minFor"]) if(/^\d{4}-\d{2}-\d{2}$/.test(c[k] || "")) o[k] = c[k];
+  n("stmtBal", 1e8); n("stmtInt", 1e7); n("minFloor", 1e5); n("minPct", 100); n("minAlt", 1e5); n("aprNow", 100);
+  if(c.minFlat) o.minFlat = true;
+  const d = sInt(c.dueMin, 0, 31, 0); if(d) o.dueMin = d;
+  return o; };
 const PLACES = [                  // the first eight are always in sight
   ["groceries","Groceries","Walmart, Target and warehouse clubs usually don\u2019t count as grocery stores."],
   ["dining","Restaurants",""], ["gas","Gas",""],
@@ -1031,6 +1040,7 @@ function sanitize(d){
     confirmedFrom: c.confirmedFrom === "statement" || c.confirmedFrom === "simplefin" ? c.confirmedFrom : "manual",
     ...sPend(c.pending), ...(c.closed ? {closed:true} : {}),
     minPayment: Math.max(0, sNum(c.minPayment, 0)),
+    ...sTerms(c),
     dueDate:  c.dueDate ? sDate(c.dueDate) : "",
     archived: !!c.archived
   }).filter(c => c && c.id);
@@ -1927,7 +1937,10 @@ function cardsHTML(){
           (Math.abs((held[cur] || 0) - after) >= 0.005 ? '<small>' + money(after, cur) + ' after pending</small>' : '') + '</div>' : '') +
         (g ? '<div><span>Free on cards</span><b>' + money(Math.max(0, g.avail), cur) + '</b><small>of ' + money(g.limit, cur) + '</small></div>' : '') + '</div>'; }).join("");
 
-  out += '<section class="block"><div class="panel"><button class="li" data-act="which"><span class="ic info">' + I.tap + '</span><span class="t"><b>Which card to use</b><span>' +
+  const pp = payPlan();
+  out += '<section class="block"><div class="panel">' + (pp ? '<button class="li" data-act="pay"><span class="ic info">' + I.clock + '</span><span class="t wrap"><b>What to pay</b><span>' +
+    pp.groups.slice(0, 2).map(g => whole(Math.round(g.total)) + (g.on === todayISO ? ' now' : ' on ' + shortDate(g.on))).join(", ") + '</span></span><i class="go" aria-hidden="true"></i></button>' : '') +
+    '<button class="li" data-act="which"><span class="ic info">' + I.tap + '</span><span class="t"><b>Which card to use</b><span>' +
     (S.perks.length ? "Best cashback for where you are" : "Add what each card pays back") + '</span></span><i class="go" aria-hidden="true"></i></button></div></section>';
   out += bankSyncHTML() + warningsHTML() + byHandHTML();
   const own = byHand(), quiet = own.filter(c => !inUse(c));
@@ -1937,6 +1950,7 @@ function cardsHTML(){
     const when = c.closed ? closedWord(s) : cmm && cmm.state === "pending" ? "Confirm the payment"
       : cmm && cmm.state === "scheduled" ? "Paying " + shortDate(cmm.progress.nextDate)
       : cmm && cmm.state === "paid" ? "Paid this month" : cmm && cmm.state === "skipped" ? "Nothing owed this month"
+      : c.stmtAt && pp && pp.rows.some(r => r.c === c) ? (r => "Pay " + whole(r.amount) + (r.on === todayISO ? " now" : " on " + shortDate(r.on)))(pp.rows.find(r => r.c === c))
       : dts.dueIn == null ? "No due day set" : "Due " + MON3[dts.due.getMonth()] + " " + dts.due.getDate();
     const soon = cmm && cmm.state === "pending" || (!(cmm && /paid|skipped|scheduled/.test(cmm.state)) && dts.dueIn != null && dts.dueIn <= 3);
     const f = syncFault("card", c);
@@ -1985,7 +1999,7 @@ function planHTML(){
 
     out += '<details class="fold" data-fold="plan-' + cur + '"' +
       (S.payOpen ? ' open' : '') + '>' +
-      '<summary><span class="eyebrow">What to pay first' + (curs.length > 1 ? (cur === "INR" ? ', India' : ', US') : '') + '</span>' +
+      '<summary><span class="eyebrow">If you have extra cash' + (curs.length > 1 ? (cur === "INR" ? ', India' : ', US') : '') + '</span>' +
       '<span class="foldsum">' + (plan ? Math.round(plan.startUtil * 100) + '% used' : 'no limits set') +
       '</span><span class="chev" aria-hidden="true"></span></summary>' +
       '<div class="planbody">';
@@ -2399,7 +2413,7 @@ function snapshotOf(d){
  * decides who edited a record, and merged on its own — the newest one wins.
  * `settled` is likewise bookkeeping, not an edit: it must never bring back a
  * spend you deleted.                                                       */
-const READING = ["balance", "confirmedAt", "confirmedTs", "confirmedFrom", "pending"];
+const READING = ["balance", "confirmedAt", "confirmedTs", "confirmedFrom", "pending", "stmtAt", "stmtBal", "stmtInt"];
 const READ_COLLS = {cards:"cardId", accounts:"accountId", loans:""};
 function editHash(k, r){
   const x = Object.assign({}, r);
@@ -3568,7 +3582,7 @@ function renderCardSheet(){
         '<div class="field"><label for="cDue">Payment due day</label>' +
           '<select id="cDue">' + dueDayOptions + '</select></div>' +
         '<div class="field"><label for="cMin">Minimum payment</label>' +
-          '<input type="number" inputmode="decimal" step="0.01" id="cMin" value="' + (c.minPayment || 0) + '"></div>' +
+          '<input type="number" inputmode="decimal" step="0.01" id="cMin" value="' + (c.minFor && daysApart(c.minFor, cardDue(c).at || todayISO) > 10 ? 0 : c.minPayment || 0) + '"></div>' +
       '</div>' +
       '<div class="hint">The statement day is when the balance is worth re-reading; the due day is when payment lands.</div>' +
       '<div class="field"><label for="cBill">Paid by which bill</label>' +
@@ -3664,7 +3678,7 @@ function wireCardSheet(c){
     if(b && c.dueDay) b.dueDay = c.dueDay;
     reflow(); patch();
   };
-  q("#cMin").onchange   = e => { c.minPayment = Math.max(0, parseFloat(e.target.value) || 0); patch(); };
+  q("#cMin").onchange   = e => { c.minPayment = Math.max(0, parseFloat(e.target.value) || 0); c.minFor = cardDue(c).at || todayISO; patch(); };
   q("#cBill").onchange  = e => { c.billId = e.target.value; reflow(); patch(); };
 
   q("#cClosed").onchange = e => {
@@ -4648,6 +4662,162 @@ function perksRunningOut(){
   return [...last.values()].filter(x => x.until <= dayAfter(todayISO, 14));
 }
 
+/* ── what to pay ────────────────────────────────────────────────────
+   Banks don't share the minimum or the due date with the app, but they do
+   share what a statement is made of: its day, balance and interest. With the
+   rule from the card's agreement that gives the minimum. A due date falls on
+   the same day every month, so once it is known it stays right; until then
+   `dueMin` is the earliest it can be. Everything is paid on the last payday
+   that is still in time, and what is left after the minimums goes where it
+   saves the most.                                                        */
+const PAYDAYS = [1, 15], DUE_GAP = 20;      // a due date is at least three weeks after its statement
+const dayIn = (y, m, day) => { const f = new Date(y, m, 1); return iso(new Date(f.getFullYear(), f.getMonth(), Math.min(day, daysIn(f.getFullYear(), f.getMonth())))); };
+const firstOn = (day, from) => { const [y, m] = from.split("-").map(Number), a = dayIn(y, m - 1, day); return a >= from ? a : dayIn(y, m, day); };
+const lastOn = (day, upto) => { const [y, m] = upto.split("-").map(Number), a = dayIn(y, m - 1, day); return a <= upto ? a : dayIn(y, m - 2, day); };
+const daysApart = (a, b) => Math.abs(Math.round((new Date(a + "T00:00:00") - new Date(b + "T00:00:00")) / 864e5));
+/** The bank's own rule: the larger of a fixed amount and a share of the balance,
+ *  usually with the interest on top. Rounded up, so it never falls short. */
+function ruleMin(c, bal, interest){
+  if(!(bal > 0)) return 0;
+  const m = Math.max(c.minFloor === undefined ? 40 : c.minFloor, bal * (c.minPct || 1) / 100 + (c.minFlat ? 0 : interest), c.minAlt ? c.minAlt + interest : 0);
+  return Math.min(Math.round(bal * 100) / 100, Math.ceil(m - 0.005));
+}
+/** The rate the bank is really charging. A card on a low offer still lists its usual rate. */
+function realRate(c){
+  if(c.stmtInt > 0 && c.stmtBal > 50){ const seen = Math.round(c.stmtInt * 12000 / c.stmtBal) / 10; return seen < c.apr * 0.6 ? seen : c.apr || 0; }
+  return c.aprNow === undefined ? c.apr || 0 : c.aprNow;
+}
+/** The next payment a card needs: how much, by when, and from which statement. */
+function cardDue(c){
+  const bal = cardState(c).estimate, bill = cardBill(c), day = c.dueDay || c.dueMin || 0, guess = bal * realRate(c) / 1200;
+  const dueAfter = at => day ? firstOn(day, dayAfter(at, DUE_GAP)) : dayAfter(at, 25);
+  const typed = at => c.minPayment > 0 && c.minFor && daysApart(c.minFor, at) <= 10 ? Math.min(c.minPayment, bal) : 0;
+  const cut = c.statementDay ? lastOn(c.statementDay, todayISO) : "";
+  let at = c.stmtAt && c.stmtAt <= todayISO ? c.stmtAt : "", read = !!at;
+  if(cut && (!at || dayAfter(at, DUE_GAP) < cut)){ at = cut; read = false; }      // a newer one is out, not read yet
+  const make = (at, read, next) => ({c, at, read, next, bal, exact:!!typed(at), dueSure:!!c.dueDay, due:dueAfter(at),
+    min:typed(at) || Math.min(read ? ruleMin(c, c.stmtBal || 0, c.stmtInt || 0) : ruleMin(c, bal, guess), Math.round(bal * 100) / 100)});
+  if(!at) return Object.assign(make(todayISO, false, true), {at:"", due:bill ? firstOn(bill.dueDay, todayISO) : dayAfter(todayISO, 25)});
+  const now = make(at, read, false);
+  const paid = !bill ? 0 : S.payments.filter(p => p.billId === bill.id && p.status === "paid" && p.date > at).reduce((n, p) => n + (p.amount || 0), 0);
+  if(paid < now.min - 2 && now.min > 0) return now;
+  return make(c.statementDay ? firstOn(c.statementDay, dayAfter(at, DUE_GAP)) : dayAfter(at, 30), false, true);
+}
+/** Every card's next payment, on the 1st or the 15th, within one monthly amount. */
+function payPlan(){
+  const rows = activeCards().filter(c => c.currency === "USD" && cardState(c).estimate >= 1).map(c => {
+    const d = cardDue(c), bill = cardBill(c), via = bill ? srcCard(bill.sourceId) : null;
+    const on = PAYDAYS.flatMap(p => [lastOn(p, d.due)]).filter(x => x >= todayISO && x > d.at).sort().pop();
+    return Object.assign(d, {bill, via:via && via.id !== c.id ? via : null, rate:realRate(c), amount:d.min, extra:0, why:"",
+      on:on || (d.due > d.at && d.at > todayISO ? d.due : todayISO)});
+  });
+  if(!rows.length) return null;
+  const cash = rows.filter(r => !r.via), mins = cash.reduce((n, r) => n + r.min, 0);
+  const usual = cash.reduce((n, r) => n + (r.bill ? r.bill.amount || 0 : 0), 0), budget = Math.max(S.cardBudget > 0 ? S.cardBudget : usual, 0);
+  let left = Math.max(0, Math.floor(budget - mins));
+  const add = (r, n) => { n = Math.min(n, left, r.bal - r.amount); if(n < r.bal - r.amount - 0.005) n = Math.floor(n); if(n < 0.005) return 0; r.amount = Math.round((r.amount + n) * 100) / 100; r.extra += n; left -= n; return n; };
+  // a card paid by transfer from another card needs room there, so that one is paid first
+  for(const r of rows.filter(r => r.via)){
+    const from = rows.find(x => x.c.id === r.via.id), st = cardState(r.via), want = r.c.closed ? r.bal : r.min;
+    const room = st.avail == null ? want : Math.max(0, Math.floor(st.avail + (from ? from.amount : 0)));
+    const more = from && want > room ? add(from, Math.ceil(want - room)) : 0;
+    if(more){
+      from.why = "Makes room to pay " + displayName(r.c);
+      const first = PAYDAYS.map(p => firstOn(p, todayISO)).sort()[0], by = first <= r.on ? first : r.on;      // it has to land before the transfer
+      if(from.on > by){ from.on = by; from.early = from.next && by <= from.at; }
+    }
+    r.amount = Math.round(Math.min(want, room + more) * 100) / 100; r.short = r.amount < r.min - 0.005;
+  }
+  for(const r of cash.filter(r => r.rate > 0).sort((a, b) => !!b.c.closed - !!a.c.closed || b.rate - a.rate || a.bal - b.bal)){
+    const n = add(r, left); if(n && !r.why) r.why = r.amount >= r.bal - 0.005 ? "Pays it off" : "$" + Math.round(n) + " extra, highest interest at " + r.rate + "%";
+  }
+  const groups = [...new Set(rows.map(r => r.on))].sort().map(on => {
+    const mine = rows.filter(r => r.on === on).sort((a, b) => b.amount - a.amount), until = PAYDAYS.map(p => firstOn(p, dayAfter(on, 1))).sort()[0];
+    return {on, rows:mine, total:mine.filter(r => !r.via).reduce((n, r) => n + r.amount, 0), until:dayAfter(until, -1), other:otherBills(on, until, rows)};
+  });
+  return {rows, groups, mins, usual, budget, left, total:cash.reduce((n, r) => n + r.amount, 0), interest:rows.reduce((n, r) => n + r.bal * r.rate / 1200, 0)};
+}
+/** Bills that come out of a bank account from one day up to another, cards left out. */
+function otherBills(from, before, rows){
+  const skip = new Set(rows.map(r => r.bill && r.bill.id)); let n = 0;
+  for(const at of new Set([from.slice(0, 7), dayAfter(before, -1).slice(0, 7)])){
+    const [y, m] = at.split("-").map(Number);
+    for(const b of S.bills) if(!b.archived && b.currency === "USD" && !skip.has(b.id) && isDue(b, y, m - 1) && !srcCard(b.sourceId)){
+      const d = iso(dueDate(b, y, m - 1)); if(d >= from && d < before) n += progressOf(b, at).left;
+    }
+  }
+  return n;
+}
+const planFits = p => p.rows.every(r => !r.bill || (Math.abs(r.bill.amount - r.amount) < 0.005 && (r.on === todayISO || r.bill.dueDay === +r.on.slice(8))));
+/** Puts the plan's amounts and days on the cards' bills. Months already paid stay paid. */
+function planToBills(p){
+  const was = [];
+  for(const r of p.rows) if(r.bill){
+    const b = r.bill; was.push([b.id, b.amount, b.dueDay]);
+    for(const pk of new Set(S.payments.filter(x => x.billId === b.id).map(x => x.period))){
+      const pr = progressOf(b, pk); if(!pr.done || pr.closed) continue;
+      const last = paysFor(b.id, pk).filter(x => !isScheduled(x)).pop(); if(last){ last.final = true; last.updatedAt = new Date().toISOString(); }
+    }
+    b.amount = r.amount; if(r.on !== todayISO) b.dueDay = +r.on.slice(8);
+  }
+  return was;
+}
+function openPay(){
+  UI.sheet = "pay"; UI.billId = null; UI.cardId = null; UI.payCard = null; UI.planWas = null;
+  renderPay(); $("#sheetBody").scrollTop = 0; $("#scrim").classList.add("on"); $("#sheet").classList.add("on");
+}
+function renderPay(){
+  const c = UI.payCard && cardOf(UI.payCard);
+  $("#sheetTitle").textContent = c ? displayName(c) : "What to pay";
+  $("#sheetBody").innerHTML = c ? payCardHTML(c) : payHTML();
+}
+const whole = n => money(n, "USD").replace(/\.00$/, "");
+const payWhen = on => on === todayISO ? "Pay now" : "Pay on " + shortDate(on);
+function payHTML(){
+  const p = payPlan(); if(!p) return '<div class="sec"><p class="hint">Your cards have nothing to pay.</p></div>';
+  const row = r => '<button class="li" data-paycard="' + esc(r.c.id) + '"><span class="t wrap"><b>' + esc(displayName(r.c)) + '</b><span>' + (r.early ? 'Nothing due until about ' + shortDate(r.due) : 'Minimum ' + (r.exact ? '' : 'about ') + whole(r.min) + ', due ' + (r.dueSure ? '' : 'about ') + shortDate(r.due)) + '</span>' +
+    (r.via ? '<span>Move it from ' + esc(displayName(r.via)) + '</span>' : r.why ? '<span class="good">' + esc(r.why) + '</span>' : '') +
+    (r.short ? '<span class="old">' + esc(displayName(r.via)) + ' has too little room, so pay this one directly</span>' : '') + '</span><span class="r"><b>' + whole(r.amount) + '</b></span></button>';
+  const low = p.budget < p.mins - 0.5, fits = planFits(p);
+  return p.groups.map(g => '<div class="sec"><p class="big-l">' + payWhen(g.on) + '</p><p class="pick-n num">' + whole(g.total) + '</p>' +
+      (g.other >= 1 ? '<p class="big-s">Your other bills up to ' + shortDate(g.until) + ' come to ' + whole(g.other) + ', so you need ' + whole(g.total + g.other) + ' in all.</p>' : '') +
+      '<div class="opts" style="margin-top:12px">' + g.rows.map(row).join("") + '</div></div>').join("") +
+    '<div class="sec"><p class="hint">You have ' + money(cashFor("USD"), "USD") + ' in your accounts now, after pending. Your cards cost about ' + whole(Math.round(p.interest)) + ' a month in interest.</p>' +
+      '<div class="field" style="margin-top:14px"><label for="payBudget">For cards each month</label><input type="number" inputmode="decimal" step="1" id="payBudget" value="' + Math.round(p.budget) + '"></div>' +
+      '<p class="' + (low ? 'hint old' : 'hint') + '" style="margin-top:8px">' + (low ? 'The minimums alone come to about ' + whole(p.mins) + '.' : 'The minimums take about ' + whole(p.mins) + '. The rest goes where it saves the most.') + '</p>' +
+      (UI.planWas ? '<p class="hint" style="margin-top:14px" aria-live="polite">Your bills now show these amounts.</p><button class="ghost" data-pay="undo">Undo</button>'
+        : fits ? '<p class="hint" style="margin-top:14px">Your bills already show these amounts.</p>' : '<button class="primary" data-pay="apply" style="margin-top:14px">Put these amounts in my bills</button>') +
+      '<p class="hint" style="margin-top:14px">Banks don\u2019t share the minimum or due date, so they\u2019re worked out from each statement and the bank\u2019s own rule. Tap a card to type what its statement says.</p></div>';
+}
+function payCardHTML(c){
+  const r = cardDue(c), days = '<option value="0">Not sure</option>' + Array.from({length:31}, (_, i) => '<option value="' + (i + 1) + '"' + (i + 1 === c.dueDay ? " selected" : "") + '>' + (i + 1) + '</option>').join("");
+  return '<div class="fields"><p class="hint">' + (r.read ? 'On ' + shortDate(r.at) + ' your statement was ' + money(c.stmtBal || 0, "USD") + (c.stmtInt ? ', with ' + money(c.stmtInt, "USD") + ' interest' : '') + '.'
+      : r.at ? (r.at > todayISO ? 'The next statement comes about ' + shortDate(r.at) + '. Until then this is an estimate.' : 'The statement from about ' + shortDate(r.at) + ' hasn\u2019t been read, so this is an estimate.') : 'Set this card\u2019s statement day to get a better estimate.') + '</p>' +
+    '<div class="two"><div class="field"><label for="payMin">Minimum payment</label><input type="number" inputmode="decimal" step="0.01" id="payMin" data-was="' + r.min + '" value="' + r.min + '"></div>' +
+    '<div class="field"><label for="payDue">Due day</label><select id="payDue">' + days + '</select></div></div>' +
+    '<p class="hint">The due day is the same every month, so you only enter it once.</p></div>' +
+    '<button class="primary" data-pay="save" style="margin-top:14px">Save</button><button class="ghost" data-opencard="' + esc(c.id) + '">Open the card</button><button class="ghost" data-pay="back">Back</button>';
+}
+$("#sheetBody").addEventListener("change", e => {
+  if(UI.sheet !== "pay" || e.target.id !== "payBudget") return;
+  const v = parseFloat(e.target.value); S.cardBudget = v > 0 ? Math.min(1e6, v) : 0; UI.planWas = null; save(); render(); renderPay();
+});
+$("#sheetBody").addEventListener("click", e => {
+  if(UI.sheet !== "pay") return;
+  const t = e.target.closest("button"), d = t ? t.dataset : {}, c = UI.payCard && cardOf(UI.payCard);
+  if(d.paycard){ UI.payCard = d.paycard; renderPay(); $("#sheetBody").scrollTop = 0; return; }
+  if(d.pay === "back"){ UI.payCard = null; renderPay(); }
+  if(d.pay === "save" && c){
+    const el = $("#payMin"), v = parseFloat(el.value), r = cardDue(c);
+    if(!(v >= 0)) return toast("Enter the minimum payment");
+    c.dueDay = +$("#payDue").value || 0;
+    if(String(v) !== el.dataset.was){ c.minPayment = v; c.minFor = r.at || todayISO; }
+    UI.payCard = null; UI.planWas = null; save(); render(); renderPay(); toast("Saved");
+  }
+  if(d.pay === "apply"){ const p = payPlan(); if(!p) return; S.cardBudget = p.budget; UI.planWas = planToBills(p); save(); render(); renderPay(); toast("Your bills are updated"); }
+  if(d.pay === "undo" && UI.planWas){ for(const [id, amount, dueDay] of UI.planWas){ const b = billOf(id); if(b){ b.amount = amount; b.dueDay = dueDay; } } UI.planWas = null; save(); render(); renderPay(); toast("Put back"); }
+});
+
 function openWhich(){
   UI.sheet = "which"; UI.billId = null; UI.cardId = null; UI.perk = null; UI.whichAll = false;
   UI.whichView = S.perks.length ? "pick" : "rates";
@@ -5141,6 +5311,7 @@ $("#main").addEventListener("click", e => {
     }
     if(a === "refreshall") openRefreshAll();
     if(a === "which") openWhich();
+    if(a === "pay") openPay();
     if(a === "copyai") doCopyForAI();
     if(a === "csv") doExportCSV();
     if(a === "addacct") openAccount(null);
