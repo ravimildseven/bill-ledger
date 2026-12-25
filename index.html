@@ -343,6 +343,13 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:0}
 .mini-row .a.sk{font-weight:500; color:var(--muted)}
 .mini-row .a[class*="flt-"]{font-weight:600; max-width:62%; font-size:14px}
 .mini-row .a.good,.chrow i{color:var(--ok); font-style:normal}
+.log{max-height:300px; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:2px 14px; border-radius:var(--r-m); background:var(--surface-2)}
+.log-r{padding:12px 0; font-size:14px; color:var(--ink-2); overflow-wrap:break-word}
+.log-r + .log-r{border-top:1px solid var(--line-soft)}
+.log-r p:first-child{display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 10px; margin-bottom:2px}
+.log-r b{font-weight:600; color:var(--ink)}
+.log-r.bad p + p{color:var(--bad)}
+.log-r.warn p + p{color:var(--warn)}
 .chsum{margin-top:12px; padding-top:4px; border-top:2px solid var(--line-soft)}
 .kindtag{font-style:normal; font-size:13px; color:var(--muted); margin-left:7px}
 .spark{display:flex; align-items:flex-end; gap:4px; height:52px; margin-bottom:8px}
@@ -1710,11 +1717,16 @@ function chargesHTML(){
    kept on this device so the line still shows offline.               */
 const BANK_KEY = "billLedger.bankStatus";
 const BANK_LATE = 36 * 36e5;       // nightly, plus half a day for GitHub running behind
+const BANK_QUIET = 30 * 36e5;      // SimpleFIN reads each bank about once a day: past this, it has skipped one
 function readBankStatus(j){
   if(!j || typeof j !== "object" || !(Number(j.at) > 0)) return null;
   const txt = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
   const n = v => Math.max(0, Math.round(Number(v) || 0));
   return {at:Number(j.at), runs:(Array.isArray(j.runs) ? j.runs : [j.at]).map(Number).filter(x => x > 0).slice(-40), err:txt(j.err, 200), added:n(j.added), ticked:n(j.ticked),
+    night:/^\d{2}:\d{2}$/.test(j.night) ? j.night : "",
+    read:Object.fromEntries(Object.entries(j.read && typeof j.read === "object" ? j.read : {}).slice(0, 80).map(([k,v]) => [txt(k, 70), Number(v) || 0])),
+    log:(Array.isArray(j.log) ? j.log : []).slice(-30).filter(x => x && Number(x.at) > 0).map(x => ({at:Number(x.at), how:txt(x.how, 8), err:txt(x.err, 200), added:n(x.added), ticked:n(x.ticked),
+      got:(Array.isArray(x.got) ? x.got : []).slice(0, 80).map(k => txt(k, 70)), said:(Array.isArray(x.said) ? x.said : []).slice(0, 5).map(m => txt(m, 160)).filter(Boolean)})),
     bills:(Array.isArray(j.bills) ? j.bills : []).slice(0, 200).map(x => txt(x, 60)),
     items:(Array.isArray(j.items) ? j.items : []).slice(0, 60).filter(x => x && typeof x === "object").map(x =>
       ({type:txt(x.type, 8), id:txt(x.id, 60), name:txt(x.name, 60), at:Number(x.at) || 0, why:txt(x.why, 200)})),
@@ -1910,18 +1922,52 @@ function bankSyncHTML(){
   return '<div class="block" style="padding-top:14px"><div class="panel"><button class="li" data-more="bank"><span class="ic ' + (b.red ? 'bad' : b.bad ? 'warn' : 'ok') + '">' + (b.bad ? I.alert : I.check) + '</span>' +
     '<span class="t wrap"><b>' + esc(b.title) + '</b><span>' + esc(b.sub) + '</span></span><i class="go" aria-hidden="true"></i></button></div></div>';
 }
+/** When the nightly run was last meant to start. The job gives the time, in UTC. */
+function nightDue(s, before){
+  if(!s.night) return 0;
+  const [h, m] = s.night.split(":").map(Number), d = new Date(before); d.setUTCHours(h, m, 0, 0);
+  return d.getTime() > before ? d.getTime() - 864e5 : d.getTime();
+}
+/** The log, newest first: what each update found, in words. */
+function bankLog(s, items){
+  const name = Object.fromEntries(items.map(x => [x.type + ":" + x.id, x.name])), now = Date.now();
+  const many = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+  const rows = s.log.map(x => {
+    const due = x.how === "night" ? nightDue(s, x.at) : 0, late = due ? Math.round((x.at - due) / 36e5) : 0, got = x.got.map(k => name[k]).filter(Boolean);
+    return {at:x.at, bad:!!x.err, how:x.how === "night" ? "Nightly" + (late >= 1 ? ", " + many(late, "hour") + " late" : "") : x.how === "app" ? "You asked" : "Started by hand",
+      say:[x.err ? "Failed: " + x.err : got.length ? "New from " + got.join(", ") + "." : "SimpleFIN had nothing new from any bank.",
+        x.added || x.ticked ? [x.added ? many(x.added, "transaction") + " added" : "", x.ticked ? many(x.ticked, "payment") + " ticked" : ""].filter(Boolean).join(", ") + "." : ""].filter(Boolean),
+      said:x.said};
+  });
+  const due = nightDue(s, now);
+  if(due && now - due > 30 * 6e4 && s.log.length && s.log[0].at < due && !s.log.some(x => x.how === "night" && x.at >= due))
+    rows.push({at:due, wait:true, how:"Nightly", say:["Hasn\u2019t started yet. GitHub often starts it hours late."], said:[]});
+  return rows.sort((a,b) => b.at - a.at);
+}
+function bankLogHTML(s, items){
+  const rows = bankLog(s, items); if(!rows.length) return "";
+  const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+  return '<div class="sec"><div class="eyebrow" id="bankLogT">Update log</div><div class="log" id="bankLog" tabindex="0" role="region" aria-labelledby="bankLogT">' + rows.map(x =>
+    '<div class="log-r' + (x.bad ? ' bad' : x.wait || x.said.length ? ' warn' : '') + '"><p><b>' + cap(bankWhen(x.at)) + '</b><span>' + x.how + '</span></p>' +
+      x.say.map(t => '<p>' + esc(t) + '</p>').join("") + x.said.map(t => '<p>SimpleFIN said: ' + esc(t) + '</p>').join("") + '</div>').join("") + '</div></div>';
+}
 /** Each account the nightly refresh looks after, and when it was last read. */
 function bankSectionHTML(){
   const b = bankSync(); if(!b) return '<div class="sec hint">Nothing is being updated automatically yet.</div>';
-  const held = UI.heldShown = askHeld(), a = asked();
+  const held = UI.heldShown = askHeld(), a = asked(), s = bankStatus(), now = Date.now();
+  const read = b.items.map(x => { const at = x.at || s.read[x.type + ":" + x.id] || 0; return {...x, at, quiet:!!at && now - at > BANK_QUIET}; })
+    .sort((x,y) => (y.fault ? 1 : 0) - (x.fault ? 1 : 0) || (y.quiet ? 1 : 0) - (x.quiet ? 1 : 0));
+  const quiet = read.filter(x => x.quiet && !x.fault).length;
   return '<div class="sec"><p class="hint" style="margin-bottom:12px">' + esc(b.title) + '. ' + esc(b.sub) + '.</p>' +
     (a && a.failed && !UI.asking ? '<div class="autonote fault bad" style="margin:0 0 14px">' + I.alert + '<span><b>The last try didn\u2019t finish</b>You asked ' + bankWhen(a.at) + ', and no answer came back. Try again.</span></div>' : '') +
     '<button class="primary" id="askBanks"' + (UI.asking || held ? ' disabled' : '') + '>' + (UI.asking ? 'Updating\u2026' : 'Update now') + '</button>' +
     '<p class="hint" style="margin-top:10px" aria-live="polite">' + (UI.asking ? 'This takes about a minute. You can leave the app: it carries on without it, and this page catches up when you come back.' : held ? esc(held) :
       'SimpleFIN reads each bank about once a day, at its own time. This brings in anything it has read since the last update.') + '</p></div>' +
-    '<div class="sec"><div class="eyebrow">Last read from each bank</div><div class="mini">' +
-    b.items.map(x => '<div class="mini-row"><span>' + esc(x.name) + '</span><span class="a ' + (x.fault ? 'flt-' + x.fault.level : 'soft') + '">' +
-      esc(x.fault ? x.fault.label : (x.at ? bankWhen(x.at) : "up to date")) + '</span></div>').join("") + '</div>' +
+    bankLogHTML(s, b.items) +
+    '<div class="sec"><div class="eyebrow">When SimpleFIN last read each bank</div>' +
+    (quiet ? '<p class="hint" style="margin-bottom:6px">Waiting for a new reading from ' + (quiet === read.length ? 'every account' : quiet + ' of ' + read.length + ' accounts') + ', in amber. \u201cOK\u201d at SimpleFIN means the login works, not that the balance is new.</p>' : '') + '<div class="mini">' +
+    read.map(x => '<div class="mini-row"><span>' + esc(x.name) + '</span><span class="a ' + (x.fault ? 'flt-' + x.fault.level : x.quiet ? 'flt-warn' : 'soft') + '">' +
+      esc((x.fault ? x.fault.label + (x.at ? ", " : "") : "") + (x.at ? bankWhen(x.at) : x.fault ? "" : "up to date")) + '</span></div>').join("") + '</div>' +
     '<p class="hint" style="margin-top:12px">Purchases, payments and money in on these add themselves once the bank posts them, usually a day or two later.</p></div>';
 }
 
@@ -4237,7 +4283,9 @@ function openData(sec){
     '</div>', reset:() =>
     '<div class="sec"><p class="hint" style="margin-bottom:14px">Removes every bill, card and payment and reloads the starter list. With sync on, the synced copy is emptied too.</p>' +
       '<button class="ghost danger" id="resetBtn">Erase everything</button></div>'};
+  const logAt = $("#bankLog") ? $("#bankLog").scrollTop : 0;      // the page redraws while it is read
   $("#sheetBody").innerHTML = part[sec]();
+  if(logAt && $("#bankLog")) $("#bankLog").scrollTop = logAt;
 
   const body = $("#sheetBody");
   const q = id => body.querySelector(id);

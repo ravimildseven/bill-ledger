@@ -164,6 +164,12 @@ send there does leave your account, and is filed under *Investing*.
 The request is remembered on the phone, so you can leave the app while it runs. If no
 answer comes within 4 minutes, the bank page says so and you can try again.
 
+The bank page also has an **Update log**: a small window with the last 30 updates. Each says when
+it ran, whether it was nightly (and how late GitHub started it) or asked for, which banks
+SimpleFIN had read again, and any problem SimpleFIN reported. A nightly run that hasn't started
+is listed too. Below it is when SimpleFIN last read each bank, in amber once that is over
+30 hours ago: SimpleFIN's own "OK" only means the login works.
+
 The note's `login` list marks cards you keep by hand that are connected but signed out.
 
 ## Bills that go on a card
